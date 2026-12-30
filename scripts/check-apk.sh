@@ -5,7 +5,7 @@
 set -eu
 
 apk=$1
-aapt2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+aapt2=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
 
 expected="android.permission.BLUETOOTH_CONNECT
 android.permission.BLUETOOTH_SCAN

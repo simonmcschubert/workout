@@ -11,6 +11,10 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    groups:
+      # Both Kotlin plugins must have the same version.
+      kotlin:
+        patterns: ["org.jetbrains.kotlin*"]
 
   - package-ecosystem: github-actions
     directory: /
