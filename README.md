@@ -4,16 +4,24 @@ An Android app for rowing on a Concept2 with a PM5 monitor: pick a workout, row
 with one clear screen, copy the finished entry into a workout log. No account,
 no cloud, no ads.
 
-**State:** 0.1 is a test recorder. It connects to the PM5 and a Bluetooth chest
-strap, shows their values and saves the raw data. The workout screens follow
-once the protocol code is checked against real recordings.
+**State:** 0.2 has all screens of version 1. The PM5 part follows Concept2's
+documentation and is tested against a simulated PM5; the check against a real
+one is under way.
 
-## Use the test recorder
+## Use
 
-1. Allow Bluetooth.
-2. Tap the PM5 and the strap once. The app remembers both.
-3. **Start recording**, row, **Stop and save**. The screen may be off meanwhile.
-4. **Save to files** copies a recording out of the app.
+1. Allow Bluetooth, then tap the PM5 and the heart rate strap once. The app
+   remembers both.
+2. Pick a workout and tap **Start**. The app sets it on the PM5, and the time
+   starts with the first stroke.
+3. Row. The screen may be off, and a lost connection comes back by itself.
+4. **Copy log entry**, and correct the distance first if needed.
+
+- **Workouts:** 4 x 4 min, 4 x 3 min, Zone 2, free row, and your own.
+- **Without a PM5** the app keeps time and heart rate, and the distance is typed
+  in at the end.
+- **To stop early,** hold "Hold to end" for a second, or press Menu on the PM5.
+- **Settings:** heart rate zones, sound, devices, backup and restore in one file.
 
 ## Requirements
 
@@ -35,7 +43,7 @@ D1:D9:77:98:CD:12:6F:AA:EF:62:86:DA:6A:F5:3B:5F:52:4D:55:83:09:97:06:E9:25:9E:82
 - **No internet:** the app does not ask for Android's `INTERNET` permission, so
   Android blocks every connection.
   [`scripts/check-apk.sh`](scripts/check-apk.sh) checks each build.
-- Workouts stay on the phone and are left out of Android's cloud backups.
+- Workouts stay on the phone until you copy or save them, and are left out of Android's cloud backups.
 - No analytics and no crash reports.
 
 ## Build
@@ -48,8 +56,8 @@ Needs JDK 21 and the Android SDK (`ANDROID_HOME`).
 
 On the Android emulator, the debug build shows a fake rower and a fake strap.
 
-- `core`: protocol and recording format, plain Kotlin, tested without Android
-- `app`: Bluetooth, recording service, screens
+- `core`: PM5 protocol, intervals, log entry and backup, plain Kotlin, tested without Android
+- `app`: Bluetooth, database, workout service, screens
 - [How the PM5 data is read](docs/pm5.md), [decisions](docs/decisions.md)
 
 **Release:** raise `versionCode` and `versionName` in `app/build.gradle.kts`,

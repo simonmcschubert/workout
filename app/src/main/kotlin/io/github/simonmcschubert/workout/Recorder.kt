@@ -8,61 +8,54 @@ import io.github.simonmcschubert.workout.core.RecordingWriter
 import io.github.simonmcschubert.workout.core.toHex
 import java.io.File
 import java.io.IOException
-import java.time.LocalDateTime
-import java.time.OffsetDateTime
+import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 
-data class RecorderState(
-    val startedAt: Long? = null,
-    val packets: Int = 0,
-    val files: List<File> = emptyList(),
-    val problem: String? = null,
-)
-
-/** Writes everything the devices send into one file per recording. */
+/**
+ * Writes what the devices send into one file per workout. When a workout looks
+ * wrong, this shows whether the PM5, the connection or the app was at fault.
+ */
 class Recorder(context: Context) {
     private val dir = File(context.filesDir, "recordings").apply { mkdirs() }
     private var writer: RecordingWriter? = null
-    private var startedAt = 0L
+    private var openedAt = 0L
 
-    /** Notes from before the recording, such as what the devices offer. */
+    /** Notes from before the workout, such as what the devices offer. */
     private val earlier = ArrayDeque<Entry.Note>()
 
-    private val _state = MutableStateFlow(RecorderState(files = files()))
-    val state: StateFlow<RecorderState> = _state
-
     @Synchronized
-    fun start() {
-        if (writer != null) return
-        val name = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss"))
-        val new = try {
-            RecordingWriter(File(dir, "$name.tsv").bufferedWriter())
-        } catch (e: IOException) {
-            _state.value = _state.value.copy(problem = "Cannot save: ${e.message}")
+    fun start(startedAt: Long) {
+        stop()
+        dir.listFiles().orEmpty().sortedByDescending { it.name }.drop(KEEP - 1).forEach { it.delete() }
+        openedAt = SystemClock.elapsedRealtime()
+        // Without raw data the workout itself still counts, so a full disk must not stop it.
+        writer = try {
+            RecordingWriter(path(startedAt).bufferedWriter())
+        } catch (_: IOException) {
             return
         }
-        writer = new
-        startedAt = SystemClock.elapsedRealtime()
-        _state.value = RecorderState(startedAt = startedAt, files = files())
-        write(Entry.Note(0, "app", "version ${BuildConfig.VERSION_NAME}, ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, started ${OffsetDateTime.now()}"))
-        earlier.forEach { write(it.copy(atMs = it.atMs - startedAt)) }
+        write(Entry.Note(0, "app", "version ${BuildConfig.VERSION_NAME}, ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, started ${Instant.ofEpochMilli(startedAt)}"))
+        earlier.forEach { write(it.copy(atMs = it.atMs - openedAt)) }
     }
 
     @Synchronized
     fun stop() {
-        note("app", "stopped")
         writer?.let { runCatching { it.close() } }
         writer = null
-        _state.value = _state.value.copy(startedAt = null, files = files())
+    }
+
+    /** The raw data of a workout; the app keeps the last [KEEP]. */
+    fun file(startedAt: Long): File? = path(startedAt).takeIf { it.exists() }
+
+    private fun path(startedAt: Long): File {
+        val time = Instant.ofEpochMilli(startedAt).atZone(ZoneId.of("UTC"))
+        return File(dir, time.format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss")) + ".tsv")
     }
 
     @Synchronized
     fun packet(source: String, channel: String, bytes: ByteArray) {
-        if (writer == null) return
-        write(Entry.Packet(SystemClock.elapsedRealtime() - startedAt, source, channel, bytes.toHex()))
-        writer?.let { _state.value = _state.value.copy(packets = it.packets) }
+        if (writer != null) write(Entry.Packet(SystemClock.elapsedRealtime() - openedAt, source, channel, bytes.toHex()))
     }
 
     @Synchronized
@@ -70,20 +63,19 @@ class Recorder(context: Context) {
         val now = SystemClock.elapsedRealtime()
         earlier.addLast(Entry.Note(now, source, text))
         if (earlier.size > MAX_EARLIER) earlier.removeFirst()
-        if (writer != null) write(Entry.Note(now - startedAt, source, text))
+        if (writer != null) write(Entry.Note(now - openedAt, source, text))
     }
 
     private fun write(entry: Entry) {
         try {
             writer?.write(entry)
-        } catch (e: IOException) {
-            _state.value = _state.value.copy(problem = "Cannot save: ${e.message}")
+        } catch (_: IOException) {
+            stop()
         }
     }
 
-    private fun files(): List<File> = dir.listFiles().orEmpty().sortedByDescending { it.name }
-
     private companion object {
+        const val KEEP = 10
         const val MAX_EARLIER = 300
     }
 }

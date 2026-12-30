@@ -1,0 +1,67 @@
+package io.github.simonmcschubert.workout.core
+
+import kotlinx.serialization.Serializable
+
+/** A workout to choose from. The limits are those of the PM5, so it accepts every plan. */
+@Serializable
+data class Plan(
+    val id: String,
+    val rounds: Int = 1,
+    /** Seconds of work per round; null for a free row that ends when the rower stops. */
+    val workS: Int? = null,
+    val restS: Int = 0,
+    /** Goes into the log entry. */
+    val note: String = "",
+    val name: String = "",
+) {
+    init {
+        require(rounds in 1..MAX_ROUNDS && (workS == null || workS in WORK_S)) { "impossible plan" }
+        require(if (rounds > 1) workS != null && restS in REST_S else restS == 0) { "impossible rest" }
+    }
+
+    val title: String
+        get() = when {
+            name.isNotEmpty() -> name
+            workS == null -> "Free row"
+            rounds > 1 -> "$rounds × ${duration(workS)}"
+            else -> duration(workS)
+        }
+
+    /** Including the rests; none after the last round. */
+    val totalS: Int? get() = workS?.let { rounds * it + (rounds - 1) * restS }
+
+    val phases: List<Phase>
+        get() = (1..rounds).flatMap { round ->
+            val work = Phase(true, round, workS?.let { it * 1000L })
+            if (round < rounds) listOf(work, Phase(false, round, restS * 1000L)) else listOf(work)
+        }
+
+    companion object {
+        const val MAX_ROUNDS = 50
+        val WORK_S = 20..5 * 3600
+        val REST_S = 10..9 * 60 + 55
+
+        const val ZONE_2 = "zone2"
+        val BUILT_IN = listOf(
+            Plan("4x4", 4, 240, 180, "VO2max"),
+            Plan("4x3", 4, 180, 180, "VO2max"),
+            Plan(ZONE_2, 1, 25 * 60, note = "Zone 2", name = "Zone 2"),
+            Plan("free"),
+        )
+    }
+}
+
+/** [ms] is null when the phase has no planned end. */
+data class Phase(val work: Boolean, val round: Int, val ms: Long?)
+
+/** "4 min" or "90 sec", the two forms the workout log knows. */
+fun duration(seconds: Int): String = if (seconds % 60 == 0) "${seconds / 60} min" else "$seconds sec"
+
+/** "4:05", also above an hour, as the PM5 shows long times: "62:30". */
+fun clock(seconds: Long): String = "%d:%02d".format(seconds / 60, seconds % 60)
+
+/** "1:49.8" */
+fun pace(msPer500: Long): String {
+    val tenths = (msPer500 + 50) / 100
+    return "%d:%02d.%d".format(tenths / 600, tenths % 600 / 10, tenths % 10)
+}

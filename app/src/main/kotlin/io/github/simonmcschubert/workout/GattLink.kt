@@ -76,6 +76,23 @@ class GattLink(
 
     private val retry = Runnable { connect(wait = true) }
 
+    /** Writes in pieces of 20 bytes, the most a PM5 is sure to take. */
+    fun write(uuid: UUID, bytes: ByteArray) {
+        val c = gatt?.services?.firstNotNullOfOrNull { it.getCharacteristic(uuid) }
+        if (c == null) {
+            listener.onNote("cannot write to $uuid")
+            return
+        }
+        val type = if (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) {
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        } else {
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        }
+        for (piece in bytes.asList().chunked(20)) {
+            request("write to $uuid") { it.writeCharacteristic(c, piece.toByteArray(), type) == BluetoothStatusCodes.SUCCESS }
+        }
+    }
+
     private fun reconnect() {
         drop()
         listener.onLink(false)
@@ -155,6 +172,12 @@ class GattLink(
             if (from !== gatt) return
             val text = value.toString(Charsets.UTF_8).trim('\u0000', ' ').filter { it in ' '..'~' }
             listener.onNote("read ${c.uuid}: ${value.toHex()} \"$text\", status $status")
+            next()
+        }
+
+        override fun onCharacteristicWrite(from: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            if (from !== gatt) return
+            if (status != BluetoothGatt.GATT_SUCCESS) listener.onNote("write to ${c.uuid} failed, status $status")
             next()
         }
 

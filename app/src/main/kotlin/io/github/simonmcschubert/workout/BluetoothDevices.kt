@@ -17,20 +17,26 @@ import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.HandlerThread
 import androidx.core.content.edit
-import io.github.simonmcschubert.workout.core.AdditionalStatus
-import io.github.simonmcschubert.workout.core.GeneralStatus
+import io.github.simonmcschubert.workout.core.Csafe
 import io.github.simonmcschubert.workout.core.HeartRate
 import io.github.simonmcschubert.workout.core.Pm5
+import io.github.simonmcschubert.workout.core.Signal
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Finds the PM5 and the strap, remembers both and keeps them connected. A
  * device that is not remembered waits for a tap: in a gym there are several.
  */
 @SuppressLint("MissingPermission") // start() checks the permissions first.
-class BluetoothDevices(private val context: Context, private val recorder: Recorder) : DeviceSource {
+class BluetoothDevices(
+    private val context: Context,
+    private val recorder: Recorder,
+    private val onSignal: (Signal) -> Unit,
+) : DeviceSource {
     private val adapter: BluetoothAdapter? = context.getSystemService(BluetoothManager::class.java).adapter
     private val remembered = context.getSharedPreferences("devices", Context.MODE_PRIVATE)
     private val handler = Handler(HandlerThread("bluetooth").apply { start() }.looper)
@@ -40,6 +46,8 @@ class BluetoothDevices(private val context: Context, private val recorder: Recor
     private val nearby = mutableMapOf<String, BluetoothDevice>()
     private var started = false
     private var scanning = false
+    private var replies = Csafe.Replies()
+    private var answer: CompletableDeferred<Csafe.Reply>? = null
 
     override val state = MutableStateFlow(DevicesState())
 
@@ -122,9 +130,14 @@ class BluetoothDevices(private val context: Context, private val recorder: Recor
         val name = nameOf(device)
         val link = GattLink(
             context, handler, device,
-            wanted = { if (kind == Kind.PM5) isRowingData(it) else it.uuid == UUID.fromString(HeartRate.MEASUREMENT) },
+            wanted = { if (kind == Kind.PM5) isWanted(it) else it.uuid == UUID.fromString(HeartRate.MEASUREMENT) },
             listener = object : GattLink.Listener {
-                override fun onLink(connected: Boolean) = show(kind, if (connected) Link.Connected(name) else Link.Lost(name))
+                override fun onLink(connected: Boolean) {
+                    show(kind, if (connected) Link.Connected(name) else Link.Lost(name))
+                    if (connected && kind == Kind.PM5) {
+                        links[kind]?.write(UUID.fromString(Pm5.uuid(Pm5.STATUS_RATE)), Pm5.FASTER_STATUS)
+                    }
+                }
 
                 override fun onPacket(uuid: UUID, bytes: ByteArray) = received(kind, uuid, bytes)
 
@@ -138,9 +151,26 @@ class BluetoothDevices(private val context: Context, private val recorder: Recor
         if (links.size == Kind.entries.size) stopScan()
     }
 
-    /** All data the PM5 offers, except the force curve and the combined channel that repeats the rest. */
-    private fun isRowingData(c: BluetoothGattCharacteristic): Boolean {
+    override suspend fun send(frame: ByteArray): Csafe.Reply? {
+        val answer = CompletableDeferred<Csafe.Reply>()
+        handler.post {
+            this.answer = answer
+            replies = Csafe.Replies()
+            recorder.packet("app", "%04x".format(Pm5.COMMAND), frame)
+            links[Kind.PM5]?.write(UUID.fromString(Pm5.uuid(Pm5.COMMAND)), frame)
+        }
+        return withTimeoutOrNull(2000) { answer.await() }
+    }
+
+    /**
+     * All data the PM5 offers, except the force curve and the combined channel
+     * that repeats the rest, and its answers to commands.
+     */
+    private fun isWanted(c: BluetoothGattCharacteristic): Boolean {
         val id = Pm5.shortId(c.uuid.toString()) ?: return false
+        if (id == Pm5.ANSWER) {
+            return c.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
+        }
         return Pm5.shortId(c.service.uuid.toString()) == Pm5.ROWING_SERVICE &&
             id != Pm5.FORCE_CURVE && id != Pm5.MULTIPLEXED &&
             c.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0
@@ -149,24 +179,19 @@ class BluetoothDevices(private val context: Context, private val recorder: Recor
     private fun received(kind: Kind, uuid: UUID, bytes: ByteArray) {
         val text = uuid.toString()
         recorder.packet(kind.name.lowercase(), text.substring(4, 8), bytes)
-        when {
-            kind == Kind.STRAP -> HeartRate.parse(bytes)?.let { rate -> state.update { it.copy(heartRate = rate) } }
-            Pm5.shortId(text) == Pm5.GENERAL_STATUS ->
-                GeneralStatus.parse(bytes)?.let { status -> state.update { it.copy(general = status) } }
-            Pm5.shortId(text) == Pm5.ADDITIONAL_STATUS ->
-                AdditionalStatus.parse(bytes)?.let { status -> state.update { it.copy(additional = status) } }
+        val id = Pm5.shortId(text)
+        if (kind == Kind.PM5 && id == Pm5.ANSWER) {
+            replies.add(bytes)?.let { answer?.complete(it) }
+            return
         }
+        val signal = (if (kind == Kind.STRAP) HeartRate.parse(bytes)?.let(Signal::Strap) else id?.let { Signal.parse(it, bytes) }) ?: return
+        state.update { it.with(signal) }
+        onSignal(signal)
     }
 
-    private fun show(kind: Kind, link: Link) = state.update {
-        // Old values must not look current once the connection is gone.
-        val fresh = link is Link.Connected
-        it.copy(
-            links = it.links + (kind to link),
-            general = if (kind == Kind.PM5 && !fresh) null else it.general,
-            additional = if (kind == Kind.PM5 && !fresh) null else it.additional,
-            heartRate = if (kind == Kind.STRAP && !fresh) null else it.heartRate,
-        )
+    private fun show(kind: Kind, link: Link) {
+        state.update { it.with(kind, link) }
+        if (kind == Kind.PM5) onSignal(Signal.Monitor(link is Link.Connected))
     }
 
     private fun scan() {

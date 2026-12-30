@@ -1,0 +1,286 @@
+package io.github.simonmcschubert.workout.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SessionTest {
+    private val v4 = Plan("4x4", 4, 240, 180, "VO2max")
+
+    /** Runs app and fake PM5 side by side; packets arrive every 250 ms, ticks every 200 ms. */
+    private inner class Sim(
+        plan: Plan,
+        mode: Mode = Mode.PM5_LEADS,
+        val pm5: FakePm5 = FakePm5(),
+        val strap: Boolean = true,
+        /** Shifts packets against ticks, like the delay of a real connection. */
+        delayMs: Long = 70,
+        onPm5: Plan? = plan,
+    ) {
+        var now = 1_000_000L
+        val session = Session(plan, mode, 0, now)
+        val cues = mutableListOf<Pair<Long, Cue>>()
+        var connected = true
+        private val offset = delayMs
+        private val start = now
+
+        init {
+            if (onPm5 != null) Csafe.program(onPm5).forEach(pm5::receive)
+        }
+
+        val live get() = session.live(now)
+        val seconds get() = (now - start) / 1000.0
+
+        fun run(ms: Long) {
+            val end = now + ms
+            while (now < end && session.stage != Live.Stage.DONE) {
+                now += 10
+                if ((now - offset) % 250 == 0L) deliver(pm5.advance(250))
+                if (strap && now % 1000 == 0L) session.receive(Signal.Strap(HeartRate(150, true)), now)
+                if (now % 200 == 0L) {
+                    session.tick(now)
+                    session.takeCues().forEach { cues += now - start to it }
+                }
+            }
+        }
+
+        fun deliver(packets: List<Pair<Int, ByteArray>>) {
+            if (!connected) return
+            for ((id, bytes) in packets) session.receive(Signal.parse(id, bytes)!!, now)
+        }
+
+        fun connect(on: Boolean) {
+            connected = on
+            session.receive(Signal.Monitor(on), now)
+        }
+
+        fun finish(): Workout {
+            run(3 * 3600_000L)
+            assertEquals(Live.Stage.DONE, session.stage)
+            return session.workout()!!
+        }
+    }
+
+    @Test
+    fun `a whole interval workout matches the PM5, however it counts`() {
+        for (restarts in listOf(true, false)) for (delay in listOf(0L, 70L, 240L)) {
+            val sim = Sim(v4, pm5 = FakePm5(paceMs = 109_800, restarts = restarts), delayMs = delay)
+            val workout = sim.finish()
+            assertEquals((sim.pm5.meters + 1e-6).toInt(), workout.meters)
+            assertEquals(sim.pm5.roundMeters.map { (it + 1e-6).toInt() }, workout.rounds.map { it.meters!!.toInt() })
+            assertEquals(List(4) { 240_000L }, workout.rounds.map { it.ms })
+            assertFalse(workout.gaps)
+            assertEquals(0, workout.stoppedIn)
+            assertEquals(
+                "## Rowing Machine\n4 rounds of 4 min\nwith 3 min rest\n${sim.pm5.meters.toInt()} m\nnote: VO2max",
+                workout.logEntry(),
+            )
+        }
+    }
+
+    @Test
+    fun `sounds come with the rounds`() {
+        val sim = Sim(v4)
+        sim.finish()
+        val changes = sim.cues.filter { it.second == Cue.CHANGE }.map { it.first / 1000.0 }
+        val expected = listOf(3, 243, 423, 663, 843, 1083, 1263, 1503)
+        assertEquals(expected.size, changes.size)
+        expected.zip(changes).forEach { (a, b) -> assertEquals(a.toDouble(), b, 0.7) }
+        assertEquals(3 * 7, sim.cues.count { it.second == Cue.TICK })
+    }
+
+    @Test
+    fun `shows time, distance, pace and the round before while resting`() {
+        val sim = Sim(v4)
+        assertNull(sim.live.phase)
+        assertEquals(240_000L, sim.live.clockMs)
+        sim.run(3000 + 60_000)
+        assertEquals(Phase(true, 1, 240_000), sim.live.phase)
+        assertEquals(180_000.0, sim.live.clockMs.toDouble(), 400.0)
+        assertEquals(250.0, sim.live.meters.toDouble(), 2.0)
+        assertEquals(120_000L, sim.live.paceMs)
+        assertEquals(26, sim.live.strokeRate)
+        assertEquals(150, sim.live.bpm)
+        sim.run(180_000 + 60_000)
+        assertEquals(Phase(false, 1, 180_000), sim.live.phase)
+        assertEquals(120_000.0, sim.live.clockMs.toDouble(), 500.0)
+        // Light rowing in the rest does not count.
+        assertEquals(1000.0, sim.live.meters.toDouble(), 2.0)
+        assertEquals(120_000.0, sim.live.paceMs!!.toDouble(), 300.0)
+    }
+
+    @Test
+    fun `the shown time never jumps back`() {
+        for (restarts in listOf(true, false)) {
+            val sim = Sim(Plan("a", 2, 60, 30), pm5 = FakePm5(restarts = restarts))
+            var before = sim.live
+            while (sim.session.stage != Live.Stage.DONE) {
+                sim.run(200)
+                val live = sim.live
+                if (live.phaseIndex == before.phaseIndex && live.phase != null) {
+                    assertTrue("$before $live", live.clockMs <= before.clockMs + 1)
+                }
+                before = live
+            }
+        }
+    }
+
+    @Test
+    fun `a dropped connection within a round loses nothing`() {
+        for (restarts in listOf(true, false)) {
+            val sim = Sim(v4, pm5 = FakePm5(restarts = restarts))
+            sim.run(3000 + 60_000)
+            sim.connect(false)
+            sim.run(45_000)
+            assertTrue(sim.live.lost)
+            assertNull(sim.live.paceMs)
+            assertEquals(135_000.0, sim.live.clockMs.toDouble(), 400.0)
+            sim.connect(true)
+            val workout = sim.finish()
+            assertEquals(4000, workout.meters)
+            assertFalse(workout.gaps)
+            assertEquals(1000.0, workout.rounds[0].meters!!, 1.0)
+        }
+    }
+
+    @Test
+    fun `a connection dropped across rounds comes back in the right one`() {
+        for (restarts in listOf(true, false)) {
+            val sim = Sim(v4, pm5 = FakePm5(restarts = restarts))
+            sim.run(3000 + 200_000)
+            sim.connect(false)
+            // back 20 s before the end of round 2
+            sim.run(40_000 + 180_000 + 220_000)
+            assertEquals(Phase(true, 2, 240_000), sim.live.phase)
+            sim.connect(true)
+            sim.run(5000)
+            assertEquals(Phase(true, 2, 240_000), sim.live.phase)
+            val workout = sim.finish()
+            // The total of the PM5 closes the gap.
+            assertEquals(4000, workout.meters)
+            assertFalse(workout.gaps)
+            assertEquals(listOf(1000, 1000, 1000, 1000), workout.rounds.map { (it.meters!! + 0.5).toInt() })
+        }
+    }
+
+    @Test
+    fun `without the PM5 at the end the workout is complete but the distance is marked`() {
+        val sim = Sim(v4)
+        sim.run(3000 + 240_000 + 100_000)
+        sim.connect(false)
+        val workout = sim.finish()
+        assertEquals(4, workout.rounds.size)
+        assertEquals(List(4) { 240_000L }, workout.rounds.map { it.ms })
+        assertEquals(1000.0, workout.meters!!.toDouble(), 2.0)
+        assertTrue(workout.gaps)
+        assertEquals(1503.0, sim.seconds, 1.0)
+    }
+
+    @Test
+    fun `stopped early in the app`() {
+        val sim = Sim(v4)
+        sim.run(3000 + 240_000 + 180_000 + 120_000)
+        sim.session.stop(sim.now)
+        sim.deliver(sim.pm5.receive(Csafe.TERMINATE).second)
+        val workout = sim.finish()
+        assertEquals(1500, workout.meters)
+        assertEquals(2, workout.stoppedIn)
+        assertEquals(120_000.0, workout.rounds[1].ms.toDouble(), 500.0)
+        assertEquals(
+            "## Rowing Machine\n1 rounds of 4 min\nwith 3 min rest\n1500 m\nnote: VO2max, stopped in round 2",
+            workout.logEntry(),
+        )
+    }
+
+    @Test
+    fun `stopped early on the PM5, in a round and in a rest`() {
+        for ((at, stopped, rounds) in listOf(Triple(100_000L, 1, 1), Triple(300_000L, 0, 1))) {
+            val sim = Sim(v4)
+            sim.run(3000 + at)
+            sim.deliver(sim.pm5.receive(Csafe.TERMINATE).second)
+            val workout = sim.finish()
+            assertEquals(stopped, workout.stoppedIn)
+            assertEquals(rounds, workout.rounds.size)
+        }
+    }
+
+    @Test
+    fun `nothing is kept when stopped before the first stroke`() {
+        val sim = Sim(v4)
+        sim.run(1000)
+        sim.session.stop(sim.now)
+        assertEquals(Live.Stage.DONE, sim.session.stage)
+        assertNull(sim.session.workout())
+    }
+
+    @Test
+    fun `steady and free rows`() {
+        val steady = Sim(Plan.BUILT_IN[2]).finish()
+        assertEquals("## Rowing Machine\n25 min\n6250 m\nnote: Zone 2", steady.logEntry())
+
+        val free = Sim(Plan.BUILT_IN[3])
+        free.run(3000 + 600_000)
+        assertEquals(600_000.0, free.live.clockMs.toDouble(), 500.0)
+        free.session.stop(free.now)
+        free.deliver(free.pm5.receive(Csafe.TERMINATE).second)
+        val workout = free.finish()
+        assertEquals("## Rowing Machine\n10 min\n2500 m", workout.logEntry())
+        assertEquals(0, workout.stoppedIn)
+    }
+
+    @Test
+    fun `the app keeps the time when the PM5 did not take the plan`() {
+        val sim = Sim(v4, Mode.APP_LEADS, onPm5 = Plan("free"))
+        val workout = sim.finish()
+        assertEquals(4000.0, workout.meters!!.toDouble(), 3.0)
+        assertEquals(1503.0, sim.seconds, 1.0)
+        assertFalse(workout.gaps)
+    }
+
+    @Test
+    fun `without a PM5 it starts after five seconds and records heart rate`() {
+        val sim = Sim(v4, Mode.ALONE, onPm5 = null)
+        assertEquals(5000L, sim.live.clockMs)
+        val workout = sim.finish()
+        assertEquals(1505.0, sim.seconds, 0.5)
+        assertFalse(workout.pm5)
+        assertNull(workout.meters)
+        assertEquals(150, workout.beats.averageBpm)
+        assertEquals(1500_000.0, workout.beats.values.sum().toDouble(), 2000.0)
+        assertEquals("## Rowing Machine\n4 rounds of 4 min\nwith 3 min rest\nnote: VO2max", workout.logEntry())
+        assertEquals(4372, workout.copy(corrected = 4372).meters)
+    }
+
+    @Test
+    fun `old heart rates do not count`() {
+        val sim = Sim(v4, strap = false)
+        sim.run(10_000)
+        assertNull(sim.live.bpm)
+        sim.session.receive(Signal.Strap(HeartRate(140, null)), sim.now)
+        assertEquals(140, sim.live.bpm)
+        sim.run(6000)
+        assertNull(sim.live.bpm)
+        sim.session.receive(Signal.Strap(HeartRate(140, false)), sim.now)
+        assertNull(sim.live.bpm)
+    }
+
+    @Test
+    fun `a PM5 that was switched off does not disturb the time`() {
+        val sim = Sim(v4)
+        sim.run(3000 + 100_000)
+        // Back in its menu, it reports a waiting state and no distance.
+        val idle = FakePm5().status()
+        repeat(4 * 200) {
+            sim.connected = false
+            sim.run(250)
+            sim.connected = true
+            sim.deliver(idle)
+        }
+        assertEquals(Phase(false, 1, 180_000), sim.live.phase)
+        assertEquals(400, sim.live.meters / 50 * 50)
+        sim.connect(false)
+        assertTrue(sim.finish().gaps)
+    }
+}

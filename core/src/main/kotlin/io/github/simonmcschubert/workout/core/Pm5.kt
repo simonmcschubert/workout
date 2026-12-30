@@ -7,14 +7,27 @@ package io.github.simonmcschubert.workout.core
 object Pm5 {
     const val DISCOVERY_SERVICE = 0x0000
     const val DEVICE_INFO_SERVICE = 0x0010
+    const val CONTROL_SERVICE = 0x0020
     const val ROWING_SERVICE = 0x0030
+
+    /** Commands go to this one, up to 20 bytes at a time; answers come from the other. */
+    const val COMMAND = 0x0021
+    const val ANSWER = 0x0022
 
     const val GENERAL_STATUS = 0x0031
     const val ADDITIONAL_STATUS = 0x0032
+    const val STATUS_RATE = 0x0034
     const val INTERVAL = 0x0037
     const val SUMMARY = 0x0039
     const val FORCE_CURVE = 0x003D
     const val MULTIPLEXED = 0x0080
+
+    /** Status every 250 ms instead of 500 ms, so rounds change on time. */
+    val FASTER_STATUS = byteArrayOf(2)
+
+    const val JUST_ROW = 1
+    const val FIXED_TIME = 5
+    const val VARIABLE_INTERVAL = 8
 
     fun uuid(id: Int): String = "ce06%04x-43e5-11e4-916c-0800200c9a66".format(id)
 
@@ -42,7 +55,18 @@ data class GeneralStatus(
     val totalWorkDistance: Int,
     val dragFactor: Int,
 ) {
+    val waiting: Boolean get() = workoutState == 0
+    val working: Boolean get() = workoutState in WORK
+    val resting: Boolean get() = workoutState in REST
+    val ended: Boolean get() = workoutState in END
+
     companion object {
+        private val WORK = setOf(1, 4, 5)
+
+        /** States 8 and 9 lead from work to rest. 6 and 7, back to work, count as neither. */
+        private val REST = setOf(3, 8, 9)
+        private val END = 10..12
+
         fun parse(b: ByteArray): GeneralStatus? {
             if (b.size < 19) return null
             return GeneralStatus(
@@ -82,6 +106,22 @@ data class AdditionalStatus(
                 restTimeMs = b.u24(13) * 10L,
             )
         }
+    }
+}
+
+/** Characteristic 0x0037, sent for each interval. */
+data class IntervalResult(val meters: Int, val number: Int) {
+    companion object {
+        fun parse(b: ByteArray): IntervalResult? =
+            if (b.size < 18) null else IntervalResult(meters = b.u24(9), number = b.u8(17))
+    }
+}
+
+/** Characteristic 0x0039, sent when the workout has ended. */
+data class EndSummary(val distanceDm: Int, val workoutType: Int) {
+    companion object {
+        fun parse(b: ByteArray): EndSummary? =
+            if (b.size < 18) null else EndSummary(distanceDm = b.u24(7), workoutType = b.u8(17))
     }
 }
 
