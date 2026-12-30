@@ -95,4 +95,16 @@ class CsafeTest {
         assertFalse(Port(FakePm5(refuses = true)).setUp(Plan("a", 4, 240, 180)))
         assertTrue(Port(FakePm5(), answers = false).setUp(Plan("a", 4, 240, 180)))
     }
+
+    @Test
+    fun `an old workout of the same type is not taken for the new one`() = runTest {
+        val old = FakePm5().apply { receive(Csafe.program(Plan("old", 4, 180, 180)).single()) }
+        val deaf = object : Pm5Port {
+            override val status get() = GeneralStatus.parse(old.status().first().second)
+
+            override suspend fun send(frame: ByteArray): Csafe.Reply? = null
+        }
+        assertFalse(deaf.setUp(Plan("new", 4, 240, 180)))
+        assertTrue(Port(old).setUp(Plan("new", 4, 240, 180)))
+    }
 }

@@ -13,7 +13,8 @@ interface Pm5Port {
 
 /**
  * Sets the plan on the PM5. True once the PM5 shows it and waits for the first
- * stroke. A missing answer is no failure, because the status tells for certain.
+ * stroke. Without an answer to the commands, only a change of the status counts:
+ * the PM5 may still wait with another plan of the same type.
  */
 suspend fun Pm5Port.setUp(plan: Plan): Boolean {
     // Right after connecting, the first status is still on its way.
@@ -24,12 +25,13 @@ suspend fun Pm5Port.setUp(plan: Plan): Boolean {
             send(Csafe.TERMINATE)
             delay(1500)
         }
-        val taken = Csafe.program(plan).all { frame ->
-            val reply = send(frame)
-            delay(60) // The PM5 needs 50 ms between frames.
-            reply != Csafe.Reply.REFUSED
+        val looksSet = isSetTo(plan)
+        val replies = Csafe.program(plan).map { frame ->
+            // The PM5 needs 50 ms between frames.
+            send(frame).also { delay(60) }
         }
-        if (taken && withTimeoutOrNull(3000) { while (!isSetTo(plan)) delay(100) } != null) return true
+        val credible = Csafe.Reply.REFUSED !in replies && (null !in replies || !looksSet)
+        if (credible && withTimeoutOrNull(3000) { while (!isSetTo(plan)) delay(100) } != null) return true
     }
     return false
 }
