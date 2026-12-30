@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -52,8 +53,6 @@ import io.github.simonmcschubert.workout.core.Zones
 import io.github.simonmcschubert.workout.core.clock
 import kotlinx.coroutines.launch
 
-private val Light = Color(0xFFF4F7F6)
-private val Dim = Color(0xFFAEBABD)
 private val RestBackground = Color(0xFFD5DDDB)
 
 /** Sizes are drawn for a phone of 412 x 880 and scale with the screen, not with the text size setting. */
@@ -83,7 +82,7 @@ private fun Text(
 
 @Composable
 fun LiveScreen(run: Run, zones: Zones, onStop: () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Night)) {
         CompositionLocalProvider(LocalScale provides minOf(maxWidth.value / 412, maxHeight.value / 880)) {
             Column(Modifier.fillMaxSize()) {
                 when (run) {
@@ -93,9 +92,14 @@ fun LiveScreen(run: Run, zones: Zones, onStop: () -> Unit) {
                     }
                     Run.Idle -> Spacer(Modifier.weight(1f))
                 }
-                val ending = run is Run.Running && run.live.stage != Live.Stage.READY && run.live.stage != Live.Stage.RUNNING
+                val stage = (run as? Run.Running)?.live?.stage ?: Live.Stage.READY
                 Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(u(20), u(8), u(20), u(8)).height(u(58)), Alignment.Center) {
-                    if (ending) Text("Saving…", 21, Dim) else HoldToEnd(onStop)
+                    when (stage) {
+                        // Nothing is lost yet, so one tap is enough.
+                        Live.Stage.READY -> Cancel(onStop)
+                        Live.Stage.RUNNING -> HoldToEnd(onStop)
+                        else -> Text("Saving…", 21, Dim)
+                    }
                 }
             }
         }
@@ -109,6 +113,7 @@ private fun ColumnScope.Running(plan: Plan, live: Live, zones: Zones) {
     HeartRate(live.bpm, zones, if (alone) Modifier.weight(1f) else Modifier.height(u(160)))
     if (alone) return
     val notice = when {
+        live.phase == null && live.mode == Mode.PM5_LEADS && !live.lost -> "Start rowing" to "The time starts with your first stroke."
         live.lost -> "PM5 lost" to "Reconnecting. Time and heart rate keep recording."
         live.phase == null && live.mode == Mode.APP_LEADS && plan.workS == null ->
             "Choose Just Row" to "The PM5 did not take the workout. Start Just Row on it, then row."
@@ -132,11 +137,11 @@ private fun Top(plan: Plan, live: Live, modifier: Modifier) {
     val phase = live.phase
     val rest = phase?.work == false
     val ink = if (rest) Ink else Light
-    Column(modifier.fillMaxWidth().background(if (rest) RestBackground else Color.Black).padding(u(20), statusBar() + u(8), u(20), u(8))) {
+    Column(modifier.fillMaxWidth().background(if (rest) RestBackground else Night).padding(u(20), statusBar() + u(8), u(20), u(8))) {
         if (plan.workS != null) Bar(plan, live, rest)
         Row(Modifier.fillMaxWidth().padding(top = u(16)), Arrangement.SpaceBetween, Alignment.Bottom) {
             val left = when {
-                phase == null -> if (live.mode == Mode.ALONE) "Get ready" else "Start rowing"
+                phase == null -> if (live.mode == Mode.ALONE) "Get ready" else plan.title
                 rest -> "Rest"
                 plan.rounds > 1 -> "Round ${phase.round} of ${plan.rounds}"
                 else -> plan.title
@@ -209,13 +214,19 @@ private fun Unit(value: String, unit: String) = Row(horizontalArrangement = Arra
     Text(unit, 24, Dim, weight = FontWeight.SemiBold)
 }
 
+@Composable
+private fun Cancel(onStop: () -> Unit) = Box(
+    Modifier.fillMaxSize().clip(RoundedCornerShape(u(16))).background(Raised).clickable(role = Role.Button, onClick = onStop),
+    Alignment.Center,
+) { Text("Cancel", 21, Light, weight = FontWeight.SemiBold) }
+
 /** One second, so a sweaty hand or a towel does not end the workout. */
 @Composable
 private fun HoldToEnd(onStop: () -> Unit) {
     val scope = rememberCoroutineScope()
     val held = remember { Animatable(0f) }
     Box(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(u(14))).background(Color(0xFF263033))
+        Modifier.fillMaxSize().clip(RoundedCornerShape(u(16))).background(Raised)
             .drawBehind { drawRect(Color(0xFF6E7C80), size = Size(size.width * held.value, size.height)) }
             .semantics {
                 role = Role.Button
