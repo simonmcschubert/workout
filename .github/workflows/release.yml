@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build, sign and publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The tag matches the version of the app
+        run: grep -qF "versionName = \"${GITHUB_REF_NAME#v}\"" app/build.gradle.kts
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Tests and lint
+        run: ./gradlew --console=plain :core:test :app:lintDebug
+
+      - name: Build and sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.WORKOUT_KEYSTORE_BASE64 }}
+          WORKOUT_KEYSTORE_PASSWORD: ${{ secrets.WORKOUT_KEYSTORE_PASSWORD }}
+          WORKOUT_KEYSTORE: ${{ runner.temp }}/workout.p12
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$WORKOUT_KEYSTORE"
+          ./gradlew --console=plain --no-configuration-cache :app:assembleRelease
+          rm "$WORKOUT_KEYSTORE"
+
+      - name: Check permissions and signature
+        run: |
+          apk=app/build/outputs/apk/release/app-release.apk
+          scripts/check-apk.sh "$apk"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)/apksigner" verify --print-certs "$apk"
+          mv "$apk" "workout-${GITHUB_REF_NAME#v}.apk"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "workout-${GITHUB_REF_NAME#v}.apk" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
