@@ -7,25 +7,53 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import io.github.simonmcschubert.workout.core.Backup
+import io.github.simonmcschubert.workout.core.Live
 import io.github.simonmcschubert.workout.core.Workout
 import java.io.IOException
 import java.time.LocalDate
@@ -36,25 +64,26 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     private val app get() = application as WorkoutApp
     private var allowed by mutableStateOf(false)
-    private var message by mutableStateOf<String?>(null)
+    private val messages = SnackbarHostState()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        val dark = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(dark, dark)
         super.onCreate(savedInstanceState)
         window.isNavigationBarContrastEnforced = false
-        setContent { Content() }
+        setContent { AppTheme { Content() } }
     }
 
     override fun onStart() {
         super.onStart()
-        app.visible = true
+        app.visible++
         allowed = app.mayUseBluetooth
         if (allowed) app.devices.start()
     }
 
     override fun onStop() {
         super.onStop()
-        app.visible = false
+        app.visible--
         if (!isChangingConfigurations) app.releaseDevices()
     }
 
@@ -63,82 +92,166 @@ class MainActivity : ComponentActivity() {
         val run by app.runner.run.collectAsState()
         val settings by app.store.settings.collectAsState()
         val live = run != Run.Idle
-        // Dark icons on light screens; while running, only the rest is light.
-        val light = !live || (run as? Run.Running)?.live?.phase?.work == false
-        LaunchedEffect(light, live) {
-            val bars = WindowCompat.getInsetsController(window, window.decorView)
-            bars.isAppearanceLightStatusBars = light
-            bars.isAppearanceLightNavigationBars = !live
+        // The rest is light at the top, everything else is dark.
+        val rest = (run as? Run.Running)?.live?.phase?.work == false
+        LaunchedEffect(rest, live) {
+            WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = rest
             val keepOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
             if (live) window.addFlags(keepOn) else window.clearFlags(keepOn)
         }
-        if (live) {
-            BackHandler { moveTaskToBack(true) }
-            LiveScreen(run, settings.zones, app.runner::stop)
-            return
-        }
-        val screen = app.screen
         // Null until the database has answered.
         val workouts by produceState<List<Workout>?>(null) { app.store.workouts.collect { value = it } }
-        val back = { app.screen = if ((screen as? Screen.Summary)?.fromHistory == true) Screen.History else Screen.Start }
-        BackHandler(screen != Screen.Start, back)
-        when (screen) {
-            Screen.Start -> Start()
-            Screen.History -> HistoryScreen(workouts, { app.screen = Screen.Summary(it.startedAt, fromHistory = true) }, back)
-            Screen.Settings -> Settings(back)
-            is Screen.Edit -> {
-                val plans by app.store.plans.collectAsState(null)
-                val plan = plans?.find { it.id == screen.id }
-                if (plan != null || screen.id == null) EditScreen(app, plan, back) else Empty()
+        val history = rememberLazyListState()
+        var changed by remember { mutableStateOf(false) }
+        var leaving by remember { mutableStateOf<Screen?>(null) }
+
+        fun go(to: Screen) {
+            if (changed) leaving = to else app.screen = to
+        }
+        fun back() {
+            parent(app.screen)?.let(::go)
+        }
+        BackHandler(live || parent(app.screen) != null) {
+            when {
+                !live -> back()
+                (run as? Run.Running)?.live?.stage.let { it == null || it == Live.Stage.READY } -> app.runner.stop()
+                else -> moveTaskToBack(true)
             }
-            is Screen.Summary -> {
-                val workout = workouts?.find { it.startedAt == screen.startedAt }
-                if (workout != null) key(workout.startedAt) { Summary(workout, back) } else Empty()
+        }
+
+        Column(Modifier.fillMaxSize().background(Night).imePadding()) {
+            Box(Modifier.weight(1f)) {
+                AnimatedContent(if (live) Screen.Live else app.screen, transitionSpec = { change(initialState, targetState) }) { screen ->
+                    when (screen) {
+                        Screen.Live -> LiveScreen(lastKnown(run.takeIf { live }) ?: run, settings.zones, app.runner::stop)
+                        Screen.Start -> StartScreen(app, allowed, allow())
+                        Screen.History -> HistoryScreen(
+                            workouts, history, { app.screen = Screen.Summary(it.startedAt, fromHistory = true) }, { app.screen = Screen.Start },
+                        )
+                        Screen.Settings -> Settings()
+                        Screen.Zones -> ZonesScreen(app, ::back)
+                        is Screen.Guide -> GuideScreen(app, screen, allowed, allow(), ::back)
+                        is Screen.Edit -> {
+                            val plans by app.store.plans.collectAsState(null)
+                            val plan = lastKnown(plans?.find { it.id == screen.id })
+                            if (plan != null || screen.id == null) {
+                                EditScreen(app, plan, { changed = it }, ::back) { app.screen = Screen.Start }
+                            }
+                        }
+                        is Screen.Summary -> {
+                            val workout = lastKnown(workouts?.find { it.startedAt == screen.startedAt })
+                            if (workout != null) Summary(workout, screen.fromHistory, ::back)
+                        }
+                    }
+                }
+                SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).padding(20.dp, 0.dp, 20.dp, 96.dp)) {
+                    Label(
+                        it.visuals.message, 17,
+                        Modifier.fillMaxWidth().background(Light, RoundedCornerShape(16.dp)).padding(18.dp, 15.dp), FontWeight.Medium, Ink,
+                    )
+                }
+            }
+            val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            if (!live && app.screen !is Screen.Guide && !typing) Tabs(app.screen, ::go)
+        }
+        leaving?.let { to ->
+            Ask("Discard your changes?", "This workout is not saved yet.", "Discard", { leaving = null }, "Keep editing") {
+                changed = false
+                app.screen = to
             }
         }
     }
 
+    /** Where Back leads; null where it leaves the app. */
+    private fun parent(screen: Screen): Screen? = when (screen) {
+        Screen.Start, Screen.Live -> null
+        Screen.History, Screen.Settings, is Screen.Edit -> Screen.Start
+        Screen.Zones -> Screen.Settings
+        is Screen.Summary -> if (screen.fromHistory) Screen.History else Screen.Start
+        is Screen.Guide -> if (screen.step > 0) screen.copy(step = screen.step - 1) else if (screen.again) Screen.Settings else null
+    }
+
+    private fun depth(screen: Screen): Int = when (screen) {
+        Screen.Start, Screen.History, Screen.Settings, Screen.Live -> 0
+        is Screen.Guide -> 1 + screen.step
+        else -> 1
+    }
+
+    /** Deeper screens come from the right and leave to the right; neighbors only fade. */
+    private fun change(from: Screen, to: Screen): ContentTransform {
+        val way = if (from == Screen.Live || to == Screen.Live) 0 else (depth(to) - depth(from)).coerceIn(-1, 1)
+        return (fadeIn(tween(200)) + slideInHorizontally(tween(260)) { way * it / 8 }) togetherWith
+            (fadeOut(tween(120)) + slideOutHorizontally(tween(260)) { -way * it / 8 })
+    }
+
+    /** Keeps showing what was there while its screen slides away. */
     @Composable
-    private fun Empty() = Box(Modifier.fillMaxSize().background(Paper))
+    private fun <T : Any> lastKnown(value: T?): T? {
+        var last by remember { mutableStateOf(value) }
+        if (value != null && value != last) last = value
+        return value ?: last
+    }
 
     @Composable
-    private fun Start() {
+    private fun Tabs(screen: Screen, onOpen: (Screen) -> Unit) {
+        val tabs = listOf(
+            Triple(Screen.Start, "Workouts", Icons.Workouts), Triple(Screen.History, "History", Icons.History), Triple(Screen.Settings, "Settings", Icons.Settings),
+        )
+        val current = generateSequence(screen, ::parent).first { s -> tabs.any { it.first == s } }
+        NavigationBar(containerColor = Surface) {
+            for ((tab, name, icon) in tabs) {
+                NavigationBarItem(
+                    tab == current, { onOpen(tab) }, { Icon(icon) },
+                    label = { Label(name, 14, weight = FontWeight.Medium) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = Light, selectedTextColor = Light, indicatorColor = Raised, unselectedIconColor = Dim, unselectedTextColor = Dim,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** Asks for the permissions. After two refusals Android no longer does, so only its settings help. */
+    @Composable
+    private fun allow(): () -> Unit {
         val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             allowed = app.mayUseBluetooth
-            if (allowed) app.devices.start() else openSettings()
+            if (allowed) app.devices.start() else if (!shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_SCAN)) openSettings()
         }
-        StartScreen(app, allowed) {
-            ask.launch((BluetoothDevices.PERMISSIONS + Manifest.permission.POST_NOTIFICATIONS).toTypedArray())
-        }
+        return { ask.launch((BluetoothDevices.PERMISSIONS + Manifest.permission.POST_NOTIFICATIONS).toTypedArray()) }
     }
 
     @Composable
-    private fun Summary(workout: Workout, onClose: () -> Unit) {
-        val raw = app.recorder.file(workout.startedAt)
+    private fun Summary(workout: Workout, fromHistory: Boolean, onClose: () -> Unit) {
+        val raw = remember(workout.startedAt) { app.recorder.file(workout.startedAt) }
         val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/tab-separated-values")) { to ->
-            if (to != null && raw != null) app.scope.launch { write(to) { raw.readBytes() } }
+            if (to != null && raw != null) app.scope.launch { say(if (write(to) { raw.readBytes() }) "Raw data saved" else "Could not save the file") }
         }
-        SummaryScreen(app, workout, app.store.settings.collectAsState().value.zones, raw != null, { save.launch("workout-${raw!!.name}") }, onClose)
+        val zones = app.store.settings.collectAsState().value.zones
+        SummaryScreen(app, workout, zones, raw?.let { { save.launch("workout-${it.name}") } }, fromHistory, onClose)
     }
 
     @Composable
-    private fun Settings(onBack: () -> Unit) {
+    private fun Settings() {
         val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { to ->
             if (to != null) app.scope.launch {
                 val backup = app.store.backup()
-                message = if (write(to) { backup.encode().toByteArray() }) "Saved ${backup.workouts.size} workouts." else "Could not write the file."
+                say(if (write(to) { backup.encode().toByteArray() }) "Saved ${backup.workouts.size} workouts" else "Could not save the file")
             }
         }
         val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { from ->
-            if (from != null) app.scope.launch { message = restore(from) }
+            if (from != null) app.scope.launch { say(restore(from)) }
         }
-        LaunchedEffect(Unit) { message = null }
         SettingsScreen(
-            app, message,
+            app, allowed, allow(),
             onBackup = { save.launch("workout-backup-${LocalDate.now()}.json") },
             onRestore = { open.launch(arrayOf("*/*")) },
-            onBack = onBack,
         )
+    }
+
+    private suspend fun say(message: String) {
+        messages.currentSnackbarData?.dismiss()
+        messages.showSnackbar(message)
     }
 
     private suspend fun write(to: Uri, bytes: () -> ByteArray): Boolean = withContext(Dispatchers.IO) {
@@ -157,13 +270,12 @@ class MainActivity : ComponentActivity() {
             } catch (_: IOException) {
                 null
             }
-        } ?: return "Could not read the file."
-        val backup = Backup.decode(text) ?: return "This file is not a backup of this app."
+        } ?: return "Could not read the file"
+        val backup = Backup.decode(text) ?: return "This file is not a backup of this app"
         app.store.restore(backup)
-        return "Restored ${backup.workouts.size} workouts."
+        return "Restored ${backup.workouts.size} workouts"
     }
 
-    /** After two refusals Android no longer asks, so only the settings help. */
     private fun openSettings() {
         startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
     }

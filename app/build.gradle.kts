@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.simonmcschubert.workout"
         minSdk = 34
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0-beta.1"
     }
 
     buildFeatures {
@@ -75,6 +75,7 @@ dependencies {
     implementation(project(":core"))
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.room:room-ktx:2.8.5")

@@ -88,6 +88,11 @@ class Store(context: Context) {
         get() = preferences.getString(CHOSEN, null)
         set(id) = preferences.edit { putString(CHOSEN, id) }
 
+    /** True once the first steps were seen or skipped. */
+    var guided: Boolean
+        get() = preferences.getBoolean(GUIDED, false)
+        set(seen) = preferences.edit { putBoolean(GUIDED, seen) }
+
     suspend fun save(workout: Workout, finished: Boolean = true) = rows.put(listOf(row(workout, finished)))
 
     suspend fun delete(workout: Workout) = rows.delete(workout.startedAt)
@@ -122,5 +127,6 @@ class Store(context: Context) {
     private companion object {
         const val SETTINGS = "settings"
         const val CHOSEN = "plan"
+        const val GUIDED = "guided"
     }
 }

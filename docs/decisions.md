@@ -16,6 +16,15 @@
 - **Intervals are set as "variable",** because fixed intervals go on until
   someone stops them.
 - **Color means heart rate zone,** nothing else. Zone limits can be changed.
+- **Always dark,** so the app looks the same before, while and after rowing. Only
+  the rest is light, to show the change from the corner of the eye.
+- **Three places, one way back.** Workouts, History and Settings are always in the
+  bar below, except while rowing. Every other screen has a back arrow or Cancel,
+  which does the same as Android's Back.
+- **Nothing is lost by a single tap.** Deleting and leaving with changes ask first.
+  Before Android's file window opens, the app says what it is for.
+- **Material 3 only for behavior:** sheets, the bar, switches and touch feedback.
+  Shapes, colors and sizes are the app's own, in `Parts.kt`.
 - **`core` has no Android code,** so protocol and interval logic run as fast
   tests on any machine.
 - **Heart rate is kept as time per bpm.** Average, maximum and zones follow from
