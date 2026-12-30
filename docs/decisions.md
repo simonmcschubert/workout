@@ -2,15 +2,30 @@
 
 - **No internet permission.** Anyone can check it on the phone. It rules out
   uploads and crash reports; workouts leave the app only by copy or saved file.
-- **The PM5 is only read.** The app sends it no commands. Programming its
-  workouts is left out of version 1.
-- **The app keeps the interval time** and starts with the first stroke. The PM5
-  runs in Just Row and supplies distance, pace and stroke rate.
+- **The app sets the workout on the PM5,** which then leads: it starts with the
+  first stroke, ends the rounds and measures the meters. The app follows, so
+  both always show the same round. The PM5 keeps counting while the connection
+  is lost or the phone is off.
+- **The app carries on alone when it has to.** Without a connection it moves
+  through the rounds by its own clock and finds the PM5's round again
+  afterwards. If the PM5 does not take a workout, the app counts the rounds and
+  the PM5 only measures, in Just Row.
+- **The PM5's results win** over meters added up from the status packets. Meters
+  rowed in a rest are left out, as on the PM5. If meters may be missing, the
+  summary says so.
+- **Intervals are set as "variable",** because fixed intervals go on until
+  someone stops them.
 - **Color means heart rate zone,** nothing else. Zone limits can be changed.
 - **`core` has no Android code,** so protocol and interval logic run as fast
   tests on any machine.
-- **Raw packets are recorded, not decoded values.** A mistake in the decoding can
-  then be fixed later and checked against the same recording.
+- **Heart rate is kept as time per bpm.** Average, maximum and zones follow from
+  it, so old workouts adapt when the zone limits change.
+- **Workouts are stored as JSON in the database,** the same as in the backup. A
+  new field needs a default value, but no migration.
+- **Raw packets of the last ten workouts are kept,** not decoded values. A mistake
+  in the decoding can then be fixed and checked against the same recording.
+- **The phone's own condensed font** for the numbers. Nothing to bundle, and the
+  digits fill the width.
 - **A tap before the first connection.** In a gym there are several monitors and
   straps nearby; only remembered ones connect alone.
 - **Real recordings stay out of this repository.** They hold heart rate and the

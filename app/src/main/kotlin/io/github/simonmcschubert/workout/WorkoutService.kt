@@ -11,43 +11,39 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 
-/** Keeps the recording going with the screen off or another app in front. */
-class RecordingService : Service() {
-    private val app get() = application as WorkoutApp
+/** Keeps a workout going with the screen off or another app in front. */
+class WorkoutService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        if (!(application as WorkoutApp).runner.active) stopSelf()
         if (wakeLock == null) {
             // Without it the phone may sleep between packets and deliver them late.
             wakeLock = getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "workout:recording")
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "workout:running")
                 .apply { acquire(MAX_MS) }
         }
-        app.devices.start()
-        app.recorder.start()
-        // A restart by the system could not go on with the same file.
+        // After a crash the workout is over; what was saved shows up in the app.
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        app.recorder.stop()
         wakeLock?.let { if (it.isHeld) it.release() }
-        if (!app.screenVisible) app.devices.stop()
     }
 
     private fun notification(): Notification {
-        val channel = NotificationChannel(CHANNEL, "Recording", NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(CHANNEL, "Workout", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Recording")
-            .setContentText("Tap to open and stop")
+            .setContentTitle("Workout running")
+            .setContentText("Tap to open")
             .setContentIntent(open)
             .setOngoing(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
@@ -55,15 +51,15 @@ class RecordingService : Service() {
     }
 
     companion object {
-        private const val CHANNEL = "recording"
-        private const val MAX_MS = 3 * 60 * 60 * 1000L
+        private const val CHANNEL = "workout"
+        private const val MAX_MS = 6 * 60 * 60 * 1000L
 
         fun start(context: Context) {
-            context.startForegroundService(Intent(context, RecordingService::class.java))
+            context.startForegroundService(Intent(context, WorkoutService::class.java))
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, RecordingService::class.java))
+            context.stopService(Intent(context, WorkoutService::class.java))
         }
     }
 }

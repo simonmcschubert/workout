@@ -12,6 +12,7 @@ android.permission.BLUETOOTH_SCAN
 android.permission.FOREGROUND_SERVICE
 android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE
 android.permission.POST_NOTIFICATIONS
+android.permission.VIBRATE
 android.permission.WAKE_LOCK"
 # AndroidX adds a permission that only the app itself can hold.
 actual=$("$aapt2" dump permissions "$apk" | sed -n "s/^uses-permission.*name='\([^']*\)'.*/\1/p" |

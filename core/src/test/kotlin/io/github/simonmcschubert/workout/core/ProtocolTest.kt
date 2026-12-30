@@ -60,13 +60,11 @@ class ProtocolTest {
     }
 
     @Test
-    fun `the fake rower speaks the same protocol`() {
-        val packets = FakeRower(paceMs = 120_000).packets(240_000)
-        val general = GeneralStatus.parse(packets.getValue(Pm5.GENERAL_STATUS))!!
-        val additional = AdditionalStatus.parse(packets.getValue(Pm5.ADDITIONAL_STATUS))!!
-        assertEquals(240_000, general.elapsedMs)
-        assertEquals(10_000, general.distanceDm)
-        assertEquals(120_000, additional.paceMs)
-        assertEquals(128, HeartRate.parse(FakeStrap().packet(0))!!.bpm)
+    fun `reads the results of an interval and of the workout`() {
+        // interval 2: 1093 m; then a summary with 4372.6 m of a variable interval workout
+        val interval = "c05d00" + "b42a00" + "600900" + "450400" + "b400" + "2300" + "00" + "02"
+        assertEquals(IntervalResult(1093, 2), IntervalResult.parse(interval.hexToBytes()))
+        val summary = "00000000" + "007701" + "ceaa00" + "1a" + "a0" + "9b" + "50" + "b4" + "76" + "00" + "08" + "4804"
+        assertEquals(EndSummary(43_726, 8), EndSummary.parse(summary.hexToBytes()))
     }
 }
