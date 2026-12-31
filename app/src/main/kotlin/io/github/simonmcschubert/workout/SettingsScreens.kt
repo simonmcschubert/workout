@@ -76,7 +76,7 @@ fun EditScreen(app: WorkoutApp, plan: Plan?, onChanged: (Boolean) -> Unit, onCan
         onClose()
     }
     Page(
-        if (plan == null) "New workout" else "Edit workout", onCancel, cancels = true,
+        if (plan == null) "Custom workout" else "Edit workout", onCancel, cancels = true,
         action = if (plan == null) null else ({ IconButton(Icons.Delete, "Delete workout") { deleting = true } }),
         foot = {
             BigButton("Cancel", Modifier.weight(1f), main = false, onClick = onCancel)

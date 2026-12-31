@@ -85,6 +85,8 @@ class BluetoothDevices(
                 Context.RECEIVER_EXPORTED,
             )
             state.update { it.copy(bluetoothOn = adapter?.isEnabled == true) }
+            // It may still be asleep. A workout waits for it, and the scan connects it once it wakes up.
+            remembered.getString("${Kind.PM5}.name", null)?.let { show(Kind.PM5, Link.Lost(it)) }
             scan()
         }
     }

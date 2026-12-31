@@ -6,12 +6,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -60,6 +63,35 @@ private fun Chip(on: Boolean, text: String, onClick: () -> Unit) = Row(
 @Composable
 fun DevicesSheet(app: WorkoutApp, onClose: () -> Unit) = Sheet("Devices", onClose) { close ->
     val state by app.devices.state.collectAsState()
+    DeviceList(app, state)
+    SheetButtons("Close", { close {} })
+}
+
+/** Comes before a start without a PM5. It leads to one, and has the way to row without it. */
+@Composable
+fun ConnectSheet(app: WorkoutApp, allowed: Boolean, onAllow: () -> Unit, onStart: () -> Unit, onClose: () -> Unit) =
+    Sheet("Connect your PM5", onClose) { close ->
+        val state by app.devices.state.collectAsState()
+        if (allowed) {
+            DeviceList(app, state)
+        } else {
+            Label("The app needs Bluetooth to reach the PM5 and the strap.", 17, color = Dim)
+            SmallButton("Allow Bluetooth", Modifier.padding(top = 14.dp), Icons.Bluetooth, main = true, onClick = onAllow)
+        }
+        if (allowed && state.expectsPm5) {
+            SheetButtons("Cancel", { close {} }, "Start") { close(onStart) }
+        } else {
+            SheetButtons("Cancel", { close {} })
+            Box(
+                Modifier.padding(top = 6.dp).fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp))
+                    .clickable(role = Role.Button) { close(onStart) },
+                Alignment.Center,
+            ) { Label("Row without PM5", 17, color = Dim) }
+        }
+    }
+
+@Composable
+private fun DeviceList(app: WorkoutApp, state: DevicesState) {
     if (state.bluetoothOn) {
         for (kind in Kind.entries) {
             DeviceLines(app, state, kind)
@@ -69,7 +101,6 @@ fun DevicesSheet(app: WorkoutApp, onClose: () -> Unit) = Sheet("Devices", onClos
     } else {
         BluetoothOff()
     }
-    SheetButtons("Close", { close {} })
 }
 
 /** The connected device, or the ones nearby to choose from. */

@@ -87,6 +87,6 @@ class WorkoutTest {
         assertThrows(IllegalArgumentException::class.java) { Plan("a", 4, 60, 0) }
         assertThrows(IllegalArgumentException::class.java) { Zones(listOf(120, 110, 150, 170)) }
         assertEquals(25 * 60, Plan.BUILT_IN[0].totalS)
-        assertEquals(listOf("4 × 4 min", "4 × 3 min", "Zone 2", "Free row"), Plan.BUILT_IN.map { it.title })
+        assertEquals(listOf("4 × 4 min", "4 × 3 min", "Steady", "Free row"), Plan.BUILT_IN.map { it.title })
     }
 }

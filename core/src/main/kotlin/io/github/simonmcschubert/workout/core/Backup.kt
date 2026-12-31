@@ -1,5 +1,6 @@
 package io.github.simonmcschubert.workout.core
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -17,7 +18,8 @@ val AppJson = Json {
 data class Settings(
     val zones: Zones = Zones(),
     val sound: Boolean = true,
-    val zone2Min: Int = 25,
+    /** Length of [Plan.STEADY], stored under its old name. */
+    @SerialName("zone2Min") val steadyMin: Int = 25,
     val unit: SpeedUnit = SpeedUnit.WATTS,
 )
 
