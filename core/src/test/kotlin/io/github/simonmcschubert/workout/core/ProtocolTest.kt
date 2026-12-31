@@ -70,11 +70,11 @@ class ProtocolTest {
         // 960.00 s, 4372.6 m of a variable interval workout; first without, a minute later with the recovery heart rate
         for ((recovery, bpm) in listOf("00" to null, "78" to 120)) {
             val summary = "fc353005" + "007701" + "ceaa00" + "1a" + "a0" + "9b" + "50" + "b4" + "76" + recovery + "08" + "4804"
-            assertEquals(EndSummary(0x053035FC, 43_726, 8, 26, 118, bpm), EndSummary.parse(summary.hexToBytes()))
+            assertEquals(EndSummary(202612310548, 43_726, 8, 26, 118, bpm), EndSummary.parse(summary.hexToBytes()))
         }
         // 4 intervals of 240 s, 323 kcal, 259 W, 241 m in the rests, 1192 kcal/h
         val end = "fc353005" + "00" + "f000" + "04" + "4301" + "0301" + "f10000" + "0000" + "a804" + "00" + "00"
-        assertEquals(EndExtra(0x053035FC, 323, 259, 241), EndExtra.parse(end.hexToBytes()))
+        assertEquals(EndExtra(202612310548, 323, 259, 241), EndExtra.parse(end.hexToBytes()))
     }
 
     @Test

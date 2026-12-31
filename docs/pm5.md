@@ -59,6 +59,8 @@ Firmware 459.037, one free row and one 4 x 4 min with 3 min rest.
 - Time and distance start again with each interval. The distance goes on in the rest.
 - Interval results count from 1 and come after the rest, the last one at the end.
 - The summary leaves out meters rowed in a rest; `003a` has them separately.
+- The summary begins with the minute in which the workout ended, by the PM5's clock. It is
+  what tells it from the one of the workout before, which may still come a minute later.
 - The PM5 takes variable intervals without a target pace.
 - The rest clock (`0032`) runs in whole seconds and shows 0.8 to 2.1 s too much. The app
   counts the rest itself and only follows the PM5 when they are more than 1.5 s apart.

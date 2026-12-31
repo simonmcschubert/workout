@@ -177,8 +177,8 @@ data class IntervalExtra(val number: Int, val strokeRate: Int, val kcal: Int, va
 
 /**
  * Characteristic 0x0039, sent when the workout has ended, and again a minute later
- * with the heart rate of that moment. [logged] is the date and time in the PM5's
- * own log, which tells one workout from another.
+ * with the heart rate of that moment. [logged] is when it ended by the PM5's own
+ * clock, as the number yyyyMMddHHmm. It tells one workout from the one before.
  */
 data class EndSummary(
     val logged: Long, val distanceDm: Int, val workoutType: Int, val strokeRate: Int, val dragFactor: Int, val recoveryBpm: Int?,
@@ -187,7 +187,7 @@ data class EndSummary(
         fun parse(b: ByteArray): EndSummary? {
             if (b.size < 18) return null
             return EndSummary(
-                logged = b.u32(0),
+                logged = b.logTime(),
                 distanceDm = b.u24(7),
                 workoutType = b.u8(17),
                 strokeRate = b.u8(10),
@@ -202,11 +202,16 @@ data class EndSummary(
 data class EndExtra(val logged: Long, val kcal: Int, val watts: Int, val restMeters: Int) {
     companion object {
         fun parse(b: ByteArray): EndExtra? =
-            if (b.size < 15) null else EndExtra(logged = b.u32(0), kcal = b.u16(8), watts = b.u16(10), restMeters = b.u24(12))
+            if (b.size < 15) null else EndExtra(logged = b.logTime(), kcal = b.u16(8), watts = b.u16(10), restMeters = b.u24(12))
     }
+}
+
+/** Month, day and year share the first two bytes, then come minute and hour. */
+private fun ByteArray.logTime(): Long {
+    val date = u16(0)
+    return listOf(date and 15, date shr 4 and 31, u8(3), u8(2)).fold(2000L + (date shr 9)) { time, part -> time * 100 + part }
 }
 
 internal fun ByteArray.u8(at: Int): Int = this[at].toInt() and 0xFF
 internal fun ByteArray.u16(at: Int): Int = u8(at) or (u8(at + 1) shl 8)
 internal fun ByteArray.u24(at: Int): Int = u16(at) or (u8(at + 2) shl 16)
-internal fun ByteArray.u32(at: Int): Long = u16(at).toLong() or (u16(at + 2).toLong() shl 16)
