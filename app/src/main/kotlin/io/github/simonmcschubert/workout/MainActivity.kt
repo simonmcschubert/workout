@@ -229,9 +229,10 @@ class MainActivity : ComponentActivity() {
 
     /** Asks for access to Health Connect. After two refusals, and to take access back, Android's settings are the place. */
     @Composable
-    private fun allowHealth(): () -> Unit {
+    private fun allowHealth(onAllowed: () -> Unit = {}): () -> Unit {
         val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
             app.syncHealth()
+            if (answers.any { it.value }) onAllowed()
             if (answers.isNotEmpty() && answers.none { (permission, given) -> given || shouldShowRequestPermissionRationale(permission) }) openSettings()
         }
         return { if (app.health.state == HealthConnect.State.ON) openSettings() else ask.launch(HealthConnect.ALL.toTypedArray()) }
@@ -244,10 +245,11 @@ class MainActivity : ComponentActivity() {
             if (to != null && raw != null) app.scope.launch { say(if (write(to) { app.recorder.read(workout.startedAt) }) "Raw data saved" else "Could not save the file") }
         }
         val settings by app.store.settings.collectAsState()
+        val sync: () -> Unit = {
+            app.scope.launch { say(if (app.syncHealth(workout.startedAt)) "Synced to Health Connect" else "Could not sync to Health Connect") }
+        }
         SummaryScreen(
-            app, workout, settings.zones, settings.unit, raw?.let { { save.launch("workout-$it") } }, inHealth, allowHealth(),
-            onSync = { app.scope.launch { say(if (app.syncHealth(workout.startedAt)) "Synced to Health Connect" else "Could not sync to Health Connect") } },
-            fromHistory, onClose,
+            app, workout, settings.zones, settings.unit, raw?.let { { save.launch("workout-$it") } }, inHealth, allowHealth(sync), sync, fromHistory, onClose,
         )
     }
 
