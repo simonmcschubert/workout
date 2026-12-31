@@ -8,6 +8,8 @@
   replaces it. What fails is written the next time the app opens.
 - **Health Connect gets the PM5's numbers:** distance, calories, power and speed
   without the rests. The heart rate is complete.
+- **Health apps show the title of a workout, not its type,** so the title begins with
+  "Rowing". As long as Health Connect is off, the summary says so.
 - **The app sets the workout on the PM5,** which then leads: it starts with the
   first stroke, ends the rounds and measures the meters. The app follows, so
   both always show the same round. The PM5 keeps counting while the connection

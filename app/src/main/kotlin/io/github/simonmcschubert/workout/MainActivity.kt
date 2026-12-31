@@ -223,6 +223,16 @@ class MainActivity : ComponentActivity() {
         return { ask.launch((BluetoothDevices.PERMISSIONS + Manifest.permission.POST_NOTIFICATIONS).toTypedArray()) }
     }
 
+    /** Asks for access to Health Connect. After two refusals, and to take access back, Android's settings are the place. */
+    @Composable
+    private fun allowHealth(): () -> Unit {
+        val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+            app.syncHealth()
+            if (answers.isNotEmpty() && answers.none { (permission, given) -> given || shouldShowRequestPermissionRationale(permission) }) openSettings()
+        }
+        return { if (app.health.state == HealthConnect.State.ON) openSettings() else ask.launch(HealthConnect.ALL.toTypedArray()) }
+    }
+
     @Composable
     private fun Summary(workout: Workout, fromHistory: Boolean, onClose: () -> Unit) {
         val raw = remember(workout.startedAt) { app.recorder.name(workout.startedAt) }
@@ -230,7 +240,7 @@ class MainActivity : ComponentActivity() {
             if (to != null && raw != null) app.scope.launch { say(if (write(to) { app.recorder.read(workout.startedAt) }) "Raw data saved" else "Could not save the file") }
         }
         val settings by app.store.settings.collectAsState()
-        SummaryScreen(app, workout, settings.zones, settings.unit, raw?.let { { save.launch("workout-$it") } }, fromHistory, onClose)
+        SummaryScreen(app, workout, settings.zones, settings.unit, raw?.let { { save.launch("workout-$it") } }, allowHealth(), fromHistory, onClose)
     }
 
     @Composable
@@ -244,14 +254,9 @@ class MainActivity : ComponentActivity() {
         val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { from ->
             if (from != null) app.scope.launch { say(restore(from)) }
         }
-        // After two refusals Android no longer asks. To take access back, its settings are the place too.
-        val health = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
-            app.syncHealth()
-            if (answers.isNotEmpty() && answers.none { (permission, given) -> given || shouldShowRequestPermissionRationale(permission) }) openSettings()
-        }
         SettingsScreen(
             app, allowed, allow(),
-            onHealth = { if (app.health.state == HealthConnect.State.ON) openSettings() else health.launch(HealthConnect.ALL.toTypedArray()) },
+            onHealth = allowHealth(),
             onBackup = { save.launch("workout-backup-${LocalDate.now()}.json") },
             onRestore = { open.launch(arrayOf("*/*")) },
         )

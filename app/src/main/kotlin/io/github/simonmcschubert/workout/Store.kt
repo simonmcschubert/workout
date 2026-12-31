@@ -260,7 +260,9 @@ class Store(context: Context) {
         const val SETTINGS = "settings"
         const val CHOSEN = "plan"
         const val GUIDED = "guided"
-        const val HEALTH = "health"
+
+        /** A new name has every workout written once more, as when what the app writes has changed. */
+        const val HEALTH = "health2"
         const val DELETED = "deleted"
     }
 }

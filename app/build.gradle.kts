@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.simonmcschubert.workout"
         minSdk = 34
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.3.0-beta.2"
+        versionCode = 5
+        versionName = "0.3.0-beta.3"
     }
 
     buildFeatures {
