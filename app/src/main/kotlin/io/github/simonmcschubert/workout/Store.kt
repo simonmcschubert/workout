@@ -94,9 +94,10 @@ interface Rows {
     @Query("DELETE FROM plan WHERE id = :id")
     suspend fun deletePlan(id: String)
 
+    /** [merge] gets the new and the present data of a workout that is already there. */
     @Transaction
-    suspend fun putAll(workouts: List<WorkoutRow>, plans: List<PlanRow>, traces: List<TraceRow>) {
-        put(workouts)
+    suspend fun putAll(workouts: List<WorkoutRow>, plans: List<PlanRow>, traces: List<TraceRow>, merge: (String, String) -> String) {
+        put(workouts.map { new -> workout(new.startedAt)?.let { new.copy(data = merge(new.data, it.data)) } ?: new })
         putPlans(plans)
         putTraces(traces)
     }
@@ -236,16 +237,14 @@ class Store(context: Context) {
     /** Adds what the backup holds. Workouts that are only on the phone stay. */
     suspend fun restore(backup: Backup) {
         val ids = backup.workouts.map { it.startedAt }.toSet()
-        // A backup from an older version lacks details that the phone may have.
-        val workouts = backup.workouts.map { restored ->
-            val here = rows.workout(restored.startedAt)?.let { AppJson.decodeFromString<Workout>(it.data) }
-            if (here == null || restored.startedAt in backup.traces) restored else restored.withDetailsOf(here)
-        }
         ids.forEach(::forget)
         rows.putAll(
-            workouts.map { row(it, true) }, backup.plans.map(::row),
+            backup.workouts.map { row(it, true) }, backup.plans.map(::row),
             backup.traces.filterKeys { it in ids }.map { (startedAt, trace) -> row(startedAt, trace) },
-        )
+        ) { restored, here ->
+            // A backup from an older version lacks details that the phone may have.
+            AppJson.encodeToString(AppJson.decodeFromString<Workout>(restored).withDetailsOf(AppJson.decodeFromString(here)))
+        }
         rows.allChanged(System.currentTimeMillis())
         change(backup.settings)
     }

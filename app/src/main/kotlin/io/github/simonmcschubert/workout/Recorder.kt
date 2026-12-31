@@ -23,6 +23,9 @@ class Recorder(context: Context) {
     private val dir = File(context.filesDir, "recordings").apply { mkdirs() }
     private var writer: RecordingWriter? = null
     private var openedAt = 0L
+
+    /** Two at once would take each other's files for deleted ones. */
+    private val packing = Any()
     private var current: File? = null
 
     /** Notes from before the workout, such as what the devices offer. */
@@ -51,7 +54,7 @@ class Recorder(context: Context) {
     }
 
     /** Packs finished recordings, which makes them about seven times smaller. Takes a moment. */
-    fun pack() {
+    fun pack() = synchronized(packing) {
         for (file in dir.listFiles().orEmpty().filter { it.extension == "tsv" }) {
             if (synchronized(this) { file == current }) continue
             val part = File(dir, file.name + ".part")

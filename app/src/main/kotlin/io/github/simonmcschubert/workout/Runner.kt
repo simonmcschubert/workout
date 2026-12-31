@@ -56,14 +56,14 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
         val before = after
         after = null
         session = null
+        early.clear()
+        val startedAt = System.currentTimeMillis()
+        val origin = SystemClock.elapsedRealtime()
+        app.recorder.start(startedAt)
         // Android ties this kind of service to the Bluetooth permission. Without it the app has to stay open.
         if (app.mayUseBluetooth) WorkoutService.start(app)
         job = scope.launch {
             before?.cancelAndJoin()
-            val startedAt = System.currentTimeMillis()
-            val origin = SystemClock.elapsedRealtime()
-            early.clear()
-            app.recorder.start(startedAt)
             val session = Session(plan, prepare(plan), startedAt, SystemClock.elapsedRealtime(), origin)
             early.forEach { (signal, at) -> session.receive(signal, at) }
             this@Runner.session = session
