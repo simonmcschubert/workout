@@ -64,6 +64,22 @@ data class Live(
     val lost: Boolean,
 ) {
     enum class Stage { READY, RUNNING, ENDING, DONE }
+
+    /** The clock in seconds. Time left counts to zero, so it is the second that has begun; time rowed shows full ones. */
+    val clockS: Long get() = if (phase == null || phase.ms != null) (clockMs + 999) / 1000 else clockMs / 1000
+
+    /**
+     * Whether a screen that has had [shown] for [ageMs] has to be drawn again. While the clock runs, that is
+     * once a second: the other numbers wait for its next step, because every drawing costs battery. They
+     * don't wait for long, because the PM5 can hold the clock, such as in a pause of a free row.
+     */
+    fun replaces(shown: Live, ageMs: Long): Boolean = this != shown &&
+        (clockMs == shown.clockMs || clockS != shown.clockS || stage != shown.stage || phaseIndex != shown.phaseIndex || lost != shown.lost || ageMs >= LONGEST_MS)
+
+    private companion object {
+        /** Longer than a step of the clock, so that the two don't take turns. */
+        const val LONGEST_MS = 1500L
+    }
 }
 
 /**

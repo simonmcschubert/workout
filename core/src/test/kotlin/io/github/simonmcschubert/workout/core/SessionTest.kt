@@ -528,6 +528,77 @@ class SessionTest {
         }
     }
 
+    /** Runs on as the app does, and returns what the screen shows and how often it was drawn. */
+    private fun Sim.show(from: Live, ms: Long, check: (live: Live, shown: Live) -> Unit = { _, _ -> }): Pair<Live, Int> {
+        var shown = from
+        var at = now
+        var drawn = 0
+        val end = now + ms
+        while (now < end && session.stage != Live.Stage.DONE) {
+            run(100)
+            val live = live
+            if (live.replaces(shown, now - at)) {
+                shown = live
+                at = now
+                drawn++
+            }
+            check(live, shown)
+        }
+        return shown to drawn
+    }
+
+    @Test
+    fun `the screen is drawn once a second, and at once when the phase changes`() {
+        val sim = Sim(Plan("a", 2, 60, 30))
+        val (_, drawn) = sim.show(sim.live, 200_000) { live, shown ->
+            assertEquals(live.clockS, shown.clockS)
+            assertEquals(live.phase, shown.phase)
+            assertEquals(live.stage, shown.stage)
+            assertTrue("$shown $live", live.meters - shown.meters <= 5)
+        }
+        assertEquals(Live.Stage.DONE, sim.session.stage)
+        assertEquals(sim.seconds, drawn.toDouble(), 8.0)
+    }
+
+    @Test
+    fun `the heart rate shows before the first stroke, and a lost connection within a second of the clock`() {
+        val sim = Sim(v4)
+        assertFalse(sim.live.replaces(sim.live, 0))
+        assertEquals(150, sim.show(sim.live, 1500).first.bpm)
+        assertNull(sim.live.phase)
+        sim.run(10_000)
+        while (sim.live.clockMs % 1000 !in 400L..600L) sim.run(10)
+        for (on in listOf(false, true)) {
+            val shown = sim.live
+            sim.run(20)
+            assertFalse(sim.live.replaces(shown, 20))
+            sim.connect(on)
+            assertEquals(shown.clockS, sim.live.clockS)
+            assertTrue(shown.clockMs != sim.live.clockMs)
+            assertTrue(sim.live.replaces(shown, 20))
+        }
+    }
+
+    @Test
+    fun `the numbers go on when the PM5 holds the clock`() {
+        val session = Session(Plan("free"), Mode.PM5_LEADS, 0, 0)
+        var shown = session.live(0)
+        var at = 0L
+        for (now in 100L..60_000 step 100) {
+            // A pause after ten seconds, in which the heart rate falls.
+            if (now % 200 == 0L) session.receive(Signal.General(GeneralStatus(minOf(now, 10_250), 400, 1, 0, 1, 1, 0, 120)), now)
+            if (now % 1000 == 0L) session.receive(Signal.Strap(HeartRate(180 - (now / 1000).toInt(), true)), now)
+            session.tick(now)
+            val live = session.live(now)
+            if (live.replaces(shown, now - at)) {
+                shown = live
+                at = now
+            }
+            if (now > 1000) assertTrue("at $now: $shown", shown.bpm!! - live.bpm!! in 0..2)
+        }
+        assertEquals(10, shown.clockS)
+    }
+
     @Test
     fun `a dropped connection within a round loses nothing`() {
         for (restarts in listOf(true, false)) {

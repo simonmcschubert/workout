@@ -41,6 +41,11 @@
 - **Color means heart rate zone,** nothing else. Zone limits can be changed.
 - **Always dark,** so the app looks the same before, while and after rowing. Only
   the rest is light, to show the change from the corner of the eye.
+- **The screen is drawn once a second while rowing,** with the step of the clock. Meters and
+  heart rate wait for it; a new round, the rest and a lost connection show at once. Drawing
+  is most of the app's work, and nobody reads a number ten times a second.
+- **The history is not read while rowing.** The database reports every save, which would
+  read all workouts again every two seconds.
 - **Three places, one way back.** Workouts, History and Settings are always in the
   bar below, except while rowing. Every other screen has a back arrow or Cancel,
   which does the same as Android's Back.

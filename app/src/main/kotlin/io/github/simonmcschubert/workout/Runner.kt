@@ -122,11 +122,17 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
 
     private suspend fun loop(plan: Plan, session: Session) {
         var saved = 0L
+        var shownAt = 0L
         while (session.stage != Live.Stage.DONE) {
             val now = SystemClock.elapsedRealtime()
             session.tick(now)
             for (cue in session.takeCues()) cues.give(cue, app.store.settings.value.sound)
-            _run.value = Run.Running(plan, session.live(now))
+            val live = session.live(now)
+            val shown = (_run.value as? Run.Running)?.live
+            if (shown == null || live.replaces(shown, now - shownAt)) {
+                shownAt = now
+                _run.value = Run.Running(plan, live)
+            }
             if (now - saved >= SAVE_MS) {
                 saved = now
                 session.workout()?.let { save(it, finished = false) }

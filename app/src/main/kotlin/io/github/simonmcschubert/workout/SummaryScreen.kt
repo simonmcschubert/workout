@@ -40,8 +40,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -74,18 +76,23 @@ import kotlinx.coroutines.launch
 /** "Wed, 30 Dec 2026, 18:05" */
 fun Workout.day(): String = at(DAY)
 
-private fun Workout.at(pattern: String): String = format(startedAt, pattern)
+private fun Workout.at(format: DateTimeFormatter): String = format(startedAt, format)
 
 /** "today, 18:05" or "Wed, 30 Dec 2026, 18:05" */
 fun moment(ms: Long): String {
     val today = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate() == LocalDate.now()
-    return format(ms, if (today) "'today', HH:mm" else DAY)
+    return format(ms, if (today) TODAY else DAY)
 }
 
-private const val DAY = "EEE, d MMM yyyy, HH:mm"
+// Reading a pattern takes longer than using it, and the history needs two for each workout.
+private val DAY = pattern("EEE, d MMM yyyy, HH:mm")
+private val TODAY = pattern("'today', HH:mm")
+private val WEEKDAY = pattern("EEE d")
+private val MONTH = pattern("MMMM yyyy")
 
-private fun format(ms: Long, pattern: String): String =
-    Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH))
+private fun pattern(text: String) = DateTimeFormatter.ofPattern(text, Locale.ENGLISH)
+
+private fun format(ms: Long, format: DateTimeFormatter): String = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(format)
 
 private enum class Open { MENU, DISTANCE, RAW_DATA, DELETE }
 
@@ -252,7 +259,8 @@ private fun HeartCurve(workout: Workout, trace: Trace, zones: Zones) {
     val high = readings.maxOf { it.second }
     Section("Heart rate")
     Canvas(
-        Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(18.dp)).background(Surface)
+        // Drawn once into a layer of its own: it is thousands of lines, and scrolling would draw them for every frame.
+        Modifier.fillMaxWidth().height(150.dp).graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).clip(RoundedCornerShape(18.dp)).background(Surface)
             .semantics { contentDescription = "Heart rate during the workout, from $low to $high bpm" },
     ) {
         val edge = 14.dp.toPx()
@@ -347,7 +355,7 @@ fun HistoryScreen(
         return@Page
     }
     HistoryCells(listOf("Date", "Workout", "Meters", unit.title), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), header = true)
-    val months = remember(workouts) { workouts.groupBy { it.at("MMMM yyyy") } }
+    val months = remember(workouts) { workouts.groupBy { it.at(MONTH) } }
     LazyColumn(state = list) {
         for ((month, rows) in months) {
             item(month) { Section(month, first = month == months.keys.first()) }
@@ -362,7 +370,7 @@ fun HistoryScreen(
                     ) {
                         HistoryCells(
                             listOf(
-                                workout.at("EEE d"), workout.plan.title, workout.meters?.toString() ?: "–",
+                                workout.at(WEEKDAY), workout.plan.title, workout.meters?.toString() ?: "–",
                                 workout.paceMs?.let { unit.show(it, tenths = false) } ?: "–",
                             ),
                         )
