@@ -142,7 +142,7 @@ class SessionTest {
         val summary = EndSummary.parse(sim.pm5.lastSummary)!!
         sim.connect(true)
         sim.session.receive(Signal.End(summary), sim.now)
-        sim.session.receive(Signal.EndMore(EndExtra(summary.logged + 1, 1, 1, 1)), sim.now)
+        sim.session.receive(Signal.EndMore(EndExtra(summary.logged - 1, 1, 1, 1)), sim.now)
         sim.session.receive(Signal.EndMore(EndExtra(summary.logged, 16, 203, 0)), sim.now)
         assertEquals(Totals(26, 120, 16, 203, 0), sim.session.workout()!!.totals)
     }
@@ -325,7 +325,56 @@ class SessionTest {
             assertTrue(workout.gaps)
             assertEquals(125.0, workout.meters!!.toDouble(), 2.0)
             assertNull(workout.totals)
+            // It may even come again, and then be the only one so far.
+            sim.session.receive(Signal.End(before), sim.now + 1000)
+            // The PM5 comes back and repeats the right one with the heart rate after a minute.
+            val own = EndSummary(before.logged + 1, 10_000, 8, 26, 120, 90)
+            sim.session.receive(Signal.End(own), sim.now + 40_000)
+            sim.session.receive(Signal.EndMore(EndExtra(own.logged, 16, 203, 0)), sim.now + 40_000)
+            assertEquals(Totals(26, 120, 16, 203, 0, 90), sim.session.workout()!!.totals)
         }
+    }
+
+    @Test
+    fun `the second half alone shows that the summary before it is of another workout`() {
+        val sim = Sim(Plan("free"))
+        sim.run(3000 + 60_000)
+        val packets = sim.pm5.receive(Csafe.TERMINATE).second
+        val own = EndSummary.parse(sim.pm5.lastSummary)!!
+        sim.deliver(sim.pm5.status())
+        sim.session.receive(Signal.End(own.copy(logged = own.logged - 1, distanceDm = own.distanceDm + 30, strokeRate = 18)), sim.now)
+        sim.session.receive(Signal.EndMore(EndExtra(own.logged - 1, 1, 1, 1)), sim.now)
+        sim.run(300)
+        sim.deliver(packets.filter { it.first == Pm5.SUMMARY_MORE })
+        sim.run(1200)
+        assertEquals(Live.Stage.ENDING, sim.session.stage)
+        sim.deliver(packets.filter { it.first == Pm5.SUMMARY })
+        val workout = sim.finish()
+        assertEquals(sim.pm5.meters, workout.meters!!.toDouble(), 1.0)
+        assertEquals(own.strokeRate, workout.totals!!.strokeRate)
+    }
+
+    @Test
+    fun `stopped during a dropout, the distance is marked when only the app leads and no summary comes`() {
+        val sim = Sim(Plan("free"), mode = Mode.APP_LEADS)
+        sim.run(3000 + 60_000)
+        // Android has not noticed yet.
+        sim.connected = false
+        sim.run(5000)
+        sim.session.stop(sim.now)
+        sim.connected = true
+        sim.pm5.receive(Csafe.TERMINATE)
+        assertTrue(sim.finish().gaps)
+    }
+
+    @Test
+    fun `the summary of the workout before does not hide a dropout that begins right after it`() {
+        val sim = Sim(Plan("a", 1, 60))
+        sim.run(3000 + 57_500)
+        sim.session.receive(Signal.End(EndSummary(202601010800, 2400, 5, 18, 120, 95)), sim.now)
+        sim.run(500)
+        sim.connect(false)
+        assertTrue(sim.finish().gaps)
     }
 
     @Test
@@ -338,6 +387,11 @@ class SessionTest {
         val own = EndSummary.parse(sim.pm5.lastSummary)!!
         val totals = sim.session.workout()!!.totals!!
         for (minutes in listOf(-1, 1)) {
+            // Someone rows on without the app.
+            if (minutes == 1) for (state in listOf(0, 1)) {
+                val status = sim.pm5.status().first { it.first == Pm5.GENERAL_STATUS }.second.copyOf().also { it[8] = state.toByte() }
+                sim.session.receive(Signal.parse(Pm5.GENERAL_STATUS, status)!!, sim.now + 4000)
+            }
             sim.session.receive(Signal.End(own.copy(logged = own.logged + minutes, distanceDm = sim.session.workout()!!.meters!! * 10, strokeRate = 18)), sim.now + 5000)
             sim.session.receive(Signal.EndMore(EndExtra(own.logged + minutes, 1, 1, 1)), sim.now + 5000)
             assertEquals(totals, sim.session.workout()!!.totals)

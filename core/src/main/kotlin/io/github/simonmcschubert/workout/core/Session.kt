@@ -106,12 +106,17 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
     private val countdownEnd = now + COUNTDOWN_MS
     private var lastTick = now
     private var endingSince = 0L
+    private var heardAtEnd = false
 
     /** When the PM5 got its moment to send the results: at the end, or once it is back. */
     private var resultsSince = 0L
 
     /** Whether the PM5 has shown the finished workout, so that no meters can follow. */
     private var settled = false
+
+    /** After the end: whether the PM5 has ended the workout as well, and has begun another one since. */
+    private var over = false
+    private var rowingAgain = false
 
     /** The round that was cut short, or 0. */
     private var stoppedIn = 0
@@ -194,11 +199,14 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
 
     private fun summary(logged: Long, now: Long): Summary = summaries.getOrPut(logged, ::Summary).also { it.at = now }
 
-    /** The summary of this workout. The workout before ended earlier. */
-    private val end: Summary? get() = summaries.filterValues { it.first != null }.maxByOrNull { it.key }?.value
+    /** The summary of this workout. The workout before ended earlier, even if only the second half of this one is here. */
+    private val end: Summary? get() = summaries.maxByOrNull { it.key }?.value?.takeIf { it.first != null }
 
     /** Only when it came around the end. An older one, followed by silence, may be of the workout before. */
     private val timelyEnd: Summary? get() = end?.takeIf { stage == Live.Stage.RUNNING || endingSince - it.at < RESULTS_MS }
+
+    /** Good enough for the totals. */
+    private val ownEnd: Summary? get() = end?.takeIf { it == timelyEnd || fits(it) }
 
     private fun fits(summary: Summary) = abs(summary.first!!.distanceDm - measuredDm()) <= roomDm()
 
@@ -208,16 +216,18 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
             is Signal.Strap -> strap(signal.rate, now)
             is Signal.Additional -> heart(signal.status, now)
             // The first one may come late too, when the connection broke at the end.
-            is Signal.End -> {
-                val known = end?.first?.logged
-                // Someone may row on without the app, so later on only what belongs to the same summary counts.
-                val mine = known == null || known == signal.summary.logged || now - endingSince < RESULTS_MS
-                if (mode != Mode.ALONE && mine) summary(signal.summary.logged, now).first = signal.summary
+            is Signal.End -> if (mayBeOwn(signal.summary.logged)) summary(signal.summary.logged, now).first = signal.summary
+            is Signal.EndMore -> if (mayBeOwn(signal.summary.logged)) summary(signal.summary.logged, now).more = signal.summary
+            is Signal.General -> signal.status.let {
+                if (it.ended || it.waiting) over = true
+                if (it.working && (settled || over)) rowingAgain = true
             }
-            is Signal.EndMore -> if (mode != Mode.ALONE) summary(signal.summary.logged, now).more = signal.summary
             else -> Unit
         }
     }
+
+    /** Someone may row on without the app. That workout ends later, so only what belongs to the summary here counts. */
+    private fun mayBeOwn(logged: Long): Boolean = mode != Mode.ALONE && (!rowingAgain || ownEnd?.first?.logged == logged)
 
     private fun strap(rate: HeartRate, now: Long) {
         if (rate.contact == false || rate.bpm <= 0) return
@@ -301,12 +311,12 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
     private fun finish(now: Long, completed: Boolean) {
         keepTime(now)
         if (completed) phase.ms?.let { rounds.last().ms = it }
-        // Not the end of this one when the rowing went on afterwards.
-        val until = if (mode == Mode.ALONE) now else goingOnAt
-        summaries.values.removeAll { until - it.at >= RESULTS_MS }
+        // The PM5 sends the one of this workout after the last status with rowing.
+        summaries.values.removeAll { if (mode == Mode.ALONE) now - it.at >= RESULTS_MS else it.at < goingOnAt }
         // A free row has no planned end, so it cannot be cut short.
         if (!completed && phase.work && phase.ms != null) stoppedIn = phase.round
         endingSince = now
+        heardAtEnd = heard(now)
         resultsSince = now
         cues += Cue.CHANGE
         val results = mode == Mode.PM5_LEADS || mode == Mode.APP_LEADS && plan.rounds == 1 && connected
@@ -564,7 +574,7 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
             gaps = mode != Mode.ALONE && !total.second,
             stoppedIn = if (stage == Live.Stage.RUNNING && phase.work && phase.ms != null) phase.round else stoppedIn,
             splits = splits.values.toList(),
-            totals = end?.takeIf { stage != Live.Stage.RUNNING && (it == timelyEnd || fits(it)) }?.let {
+            totals = ownEnd?.takeIf { stage != Live.Stage.RUNNING }?.let {
                 Totals(it.first!!.strokeRate, it.first!!.dragFactor, it.more?.kcal, it.more?.watts, it.more?.restMeters, it.first!!.recoveryBpm)
             },
         )
@@ -577,7 +587,8 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
         val final = when {
             stage == Live.Stage.RUNNING -> true
             mode == Mode.PM5_LEADS -> settled || timelyEnd?.heard == true
-            else -> heard(lastTick)
+            // Nothing is measured after the end.
+            else -> heardAtEnd
         }
         val complete = null !in each && final
         val end = timelyEnd?.takeIf { mode == Mode.PM5_LEADS || plan.rounds == 1 }?.let { it.first!!.distanceDm / 10.0 }
