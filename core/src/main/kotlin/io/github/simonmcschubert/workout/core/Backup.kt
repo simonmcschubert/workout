@@ -14,7 +14,12 @@ val AppJson = Json {
 }
 
 @Serializable
-data class Settings(val zones: Zones = Zones(), val sound: Boolean = true, val zone2Min: Int = 25)
+data class Settings(
+    val zones: Zones = Zones(),
+    val sound: Boolean = true,
+    val zone2Min: Int = 25,
+    val unit: SpeedUnit = SpeedUnit.WATTS,
+)
 
 /** Everything the app keeps, as one file. */
 @Serializable

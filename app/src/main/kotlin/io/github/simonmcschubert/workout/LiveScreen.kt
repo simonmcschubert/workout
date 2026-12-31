@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import io.github.simonmcschubert.workout.core.Live
 import io.github.simonmcschubert.workout.core.Mode
 import io.github.simonmcschubert.workout.core.Plan
+import io.github.simonmcschubert.workout.core.SpeedUnit
 import io.github.simonmcschubert.workout.core.Zones
 import io.github.simonmcschubert.workout.core.clock
 import kotlinx.coroutines.launch
@@ -81,12 +82,12 @@ private fun Text(
 }
 
 @Composable
-fun LiveScreen(run: Run, zones: Zones, onStop: () -> Unit) {
+fun LiveScreen(run: Run, zones: Zones, unit: SpeedUnit, onStop: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().background(Night)) {
         CompositionLocalProvider(LocalScale provides minOf(maxWidth.value / 412, maxHeight.value / 880)) {
             Column(Modifier.fillMaxSize()) {
                 when (run) {
-                    is Run.Running -> Running(run.plan, run.live, zones)
+                    is Run.Running -> Running(run.plan, run.live, zones, unit)
                     is Run.Preparing -> Column(Modifier.weight(1f).padding(horizontal = u(20)), Arrangement.Center) {
                         Text("Setting up ${run.plan.title} on the PM5…", 40, Light)
                     }
@@ -107,7 +108,7 @@ fun LiveScreen(run: Run, zones: Zones, onStop: () -> Unit) {
 }
 
 @Composable
-private fun ColumnScope.Running(plan: Plan, live: Live, zones: Zones) {
+private fun ColumnScope.Running(plan: Plan, live: Live, zones: Zones, unit: SpeedUnit) {
     val alone = live.mode == Mode.ALONE
     Top(plan, live, if (alone) Modifier.weight(1.2f) else Modifier.height(statusBar() + u(270)))
     HeartRate(live.bpm, zones, if (alone) Modifier.weight(1f) else Modifier.height(u(160)))
@@ -127,7 +128,7 @@ private fun ColumnScope.Running(plan: Plan, live: Live, zones: Zones) {
             Text(notice.second, 26, Dim, Modifier.padding(top = u(10)), FontWeight.Medium)
         }
     } else {
-        Metrics(live, Modifier.weight(1f))
+        Metrics(live, unit, Modifier.weight(1f))
     }
 }
 
@@ -195,11 +196,11 @@ private fun HeartRate(bpm: Int?, zones: Zones, modifier: Modifier) {
 }
 
 @Composable
-private fun Metrics(live: Live, modifier: Modifier) = Column(modifier.padding(horizontal = u(20))) {
+private fun Metrics(live: Live, unit: SpeedUnit, modifier: Modifier) = Column(modifier.padding(horizontal = u(20))) {
     Row(Modifier.weight(1.25f).fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Num(live.paceMs?.let { clock((it + 500) / 1000) } ?: "0:00", u(104), color = Light)
+        Num(live.paceMs?.let { unit.show(it, tenths = false) } ?: if (unit == SpeedUnit.WATTS) "0" else "0:00", u(104), color = Light)
         val round = live.phase?.takeIf { !it.work }?.round
-        Text(if (round != null) "/500 m\nround $round" else "/500 m", 24, Dim, weight = FontWeight.SemiBold, align = TextAlign.End)
+        Text(if (round != null) "${unit.label}\nround $round" else unit.label, 24, Dim, weight = FontWeight.SemiBold, align = TextAlign.End)
     }
     Spacer(Modifier.fillMaxWidth().height(u(1.5f)).background(Color(0xFF3A4447)))
     Row(Modifier.weight(1f).fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {

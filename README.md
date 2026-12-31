@@ -23,7 +23,7 @@ one is under way.
   in at the end.
 - **Before the first stroke,** Cancel goes back.
 - **To stop early,** hold "Hold to end" for a second, or press Menu on the PM5.
-- **Settings:** heart rate zones, sound, devices, backup and restore in one file.
+- **Settings:** heart rate zones, watts or pace per 500 m, sound, devices, backup and restore in one file.
 
 ## Requirements
 

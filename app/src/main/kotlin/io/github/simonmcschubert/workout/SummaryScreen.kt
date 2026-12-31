@@ -52,11 +52,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.simonmcschubert.workout.core.Plan
 import io.github.simonmcschubert.workout.core.Workout
+import io.github.simonmcschubert.workout.core.SpeedUnit
 import io.github.simonmcschubert.workout.core.Zones
 import io.github.simonmcschubert.workout.core.averageBpm
 import io.github.simonmcschubert.workout.core.clock
 import io.github.simonmcschubert.workout.core.maxBpm
-import io.github.simonmcschubert.workout.core.pace
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -73,7 +73,7 @@ private enum class Open { MENU, DISTANCE, RAW_DATA, DELETE }
 
 /** One workout, right after rowing or opened from the history. */
 @Composable
-fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, onRawData: (() -> Unit)?, fromHistory: Boolean, onClose: () -> Unit) {
+fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, unit: SpeedUnit, onRawData: (() -> Unit)?, fromHistory: Boolean, onClose: () -> Unit) {
     var open by remember { mutableStateOf<Open?>(null) }
     val entry = workout.logEntry()
     // A corrected distance changes the entry, so it has to be copied again.
@@ -110,13 +110,13 @@ fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, onRawData: ((
         if (hint != null) Hint(hint)
 
         Row(Modifier.fillMaxWidth().padding(top = 28.dp), Arrangement.SpaceBetween) {
-            Fact(workout.paceMs?.let(::pace) ?: "–", "/500 m")
+            Fact(workout.paceMs?.let { unit.show(it) } ?: "–", unit.label)
             Fact(workout.beats.averageBpm?.toString() ?: "–", "avg bpm")
             Fact(workout.beats.maxBpm?.toString() ?: "–", "max bpm")
         }
         if (workout.rounds.size > 1) {
             Section("Rounds")
-            Table { Rounds(workout) }
+            Table { Rounds(workout, unit) }
         }
         if (workout.beats.isNotEmpty()) ZoneTimes(zones.times(workout.beats))
         Section("Log entry")
@@ -198,7 +198,7 @@ private fun Fact(value: String, unit: String) = Column {
 }
 
 @Composable
-private fun Rounds(workout: Workout) {
+private fun Rounds(workout: Workout, unit: SpeedUnit) {
     val distance = workout.pm5
     Column(Modifier.fillMaxWidth()) {
         @Composable
@@ -210,7 +210,7 @@ private fun Rounds(workout: Workout) {
                 )
             }
         }
-        Cells(listOfNotNull("Round", "Meters".takeIf { distance }, "/500 m".takeIf { distance }, "Avg bpm", "Max"), true)
+        Cells(listOfNotNull("Round", "Meters".takeIf { distance }, unit.title.takeIf { distance }, "Avg bpm", "Max"), true)
         workout.rounds.forEachIndexed { i, round ->
             Divider()
             val meters = round.meters
@@ -218,7 +218,7 @@ private fun Rounds(workout: Workout) {
                 listOfNotNull(
                     "${i + 1}",
                     (meters?.let { "${it.toInt()}" } ?: "–").takeIf { distance },
-                    (meters?.takeIf { it > 0 }?.let { pace((round.ms * 500 / it).toLong()) } ?: "–").takeIf { distance },
+                    (meters?.takeIf { it > 0 }?.let { unit.show((round.ms * 500 / it).toLong()) } ?: "–").takeIf { distance },
                     round.beats.averageBpm?.toString() ?: "–",
                     round.beats.maxBpm?.toString() ?: "–",
                 ),
@@ -246,7 +246,13 @@ private fun ZoneTimes(times: List<Long>) {
 
 /** One line per workout, in a card per month. */
 @Composable
-fun HistoryScreen(workouts: List<Workout>?, list: LazyListState, onOpen: (Workout) -> Unit, onStart: () -> Unit) = Page("History", scrolls = false) {
+fun HistoryScreen(
+    workouts: List<Workout>?,
+    unit: SpeedUnit,
+    list: LazyListState,
+    onOpen: (Workout) -> Unit,
+    onStart: () -> Unit,
+) = Page("History", scrolls = false) {
     if (workouts == null) return@Page
     if (workouts.isEmpty()) {
         Column(Modifier.fillMaxWidth().padding(top = 80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -257,7 +263,7 @@ fun HistoryScreen(workouts: List<Workout>?, list: LazyListState, onOpen: (Workou
         }
         return@Page
     }
-    HistoryCells(listOf("Date", "Workout", "Meters", "/500 m"), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), header = true)
+    HistoryCells(listOf("Date", "Workout", "Meters", unit.title), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), header = true)
     val months = remember(workouts) { workouts.groupBy { it.at("MMMM yyyy") } }
     LazyColumn(state = list) {
         for ((month, rows) in months) {
@@ -270,7 +276,7 @@ fun HistoryScreen(workouts: List<Workout>?, list: LazyListState, onOpen: (Workou
                     HistoryCells(
                         listOf(
                             workout.at("EEE d"), workout.plan.title, workout.meters?.toString() ?: "–",
-                            workout.paceMs?.let { clock((it + 500) / 1000) } ?: "–",
+                            workout.paceMs?.let { unit.show(it, tenths = false) } ?: "–",
                         ),
                         Modifier.clickable(role = Role.Button) { onOpen(workout) }.heightIn(min = 58.dp).padding(horizontal = 16.dp),
                     )

@@ -64,7 +64,7 @@ fun GuideScreen(app: WorkoutApp, guide: Screen.Guide, allowed: Boolean, onAllow:
         when (guide.step) {
             0 -> Step(
                 Icons.Bluetooth, "Row with one clear screen",
-                "Workout sets up your Concept2, shows time, pace and heart rate, and keeps every row on this phone. It needs Bluetooth for that.",
+                "Workout sets up your Concept2, shows time, power and heart rate, and keeps every row on this phone. It needs Bluetooth for that.",
                 if (allowed) "Next" else "Allow Bluetooth", { if (allowed) go(1) else onAllow() },
                 if (allowed) null else "Not now", ::finish,
             )
