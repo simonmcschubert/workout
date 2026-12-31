@@ -100,6 +100,11 @@ data class Trace(
     val heart: Map<Long, Int> = emptyMap(),
     /** Those in the rests included. */
     val strokes: List<Stroke> = emptyList(),
+    /**
+     * Who measured the heart rate: the name of the strap, without its serial number and empty if it
+     * is not known, or [PM5] if only the rower received it. Null if there is none, and in older workouts.
+     */
+    val heartFrom: String? = null,
 ) {
     /** The strokes that count for the result. */
     fun strokesIn(round: Round): List<Stroke> = round.at?.let { at -> strokes.filter { it.at in at..at + round.ms } }.orEmpty()
@@ -108,6 +113,10 @@ data class Trace(
     fun recoveryBpm(workout: Workout): Int? {
         val then = (workout.endMs ?: return null) + 60_000
         return heart.keys.filter { abs(it - then) <= 3000 }.minByOrNull { abs(it - then) }?.let(heart::get)
+    }
+
+    companion object {
+        const val PM5 = "PM5"
     }
 }
 

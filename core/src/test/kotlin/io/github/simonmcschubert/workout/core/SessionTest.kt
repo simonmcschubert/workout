@@ -761,6 +761,32 @@ class SessionTest {
     }
 
     @Test
+    fun `keeps who measured the heart rate`() {
+        val strap = Sim(Plan("a", 1, 60))
+        strap.recording = mutableListOf(Entry.Note(-9, "app", "found STRAP \"Strap 0A1B2C3D\", signal -60"))
+        val workout = strap.finish()
+        assertEquals("", strap.session.trace().heartFrom)
+        assertEquals("Strap", replay(workout, strap.recording!!).second.heartFrom)
+        // With a second strap nearby, it is not known which one it was.
+        val two = strap.recording!! + Entry.Note(-8, "app", "found STRAP \"Other 11112222\", signal -70")
+        assertEquals("", replay(workout, two).second.heartFrom)
+
+        val unnamed = listOf(Entry.Note(-9, "app", "found STRAP \"null\", signal -60")) + strap.recording!!.drop(1)
+        assertEquals("", replay(workout, unnamed).second.heartFrom)
+
+        val sim = Sim(v4, strap = false)
+        sim.run(10_000)
+        assertNull(sim.session.trace().heartFrom)
+        val status = "d20400" + "c911" + "1b" + "ab" + "e42a" + "022b" + "2300" + "ba4500" + "00"
+        sim.session.receive(Signal.parse(Pm5.ADDITIONAL_STATUS, status.hexToBytes())!!, sim.now)
+        assertEquals(Trace.PM5, sim.session.trace().heartFrom)
+        // The strap itself is the better answer, also if the PM5 goes on.
+        sim.session.receive(Signal.Strap(HeartRate(140, null), "Strap 0A1B2C3D"), sim.now)
+        sim.session.receive(Signal.parse(Pm5.ADDITIONAL_STATUS, status.hexToBytes())!!, sim.now + 60_000)
+        assertEquals("Strap", sim.session.trace().heartFrom)
+    }
+
+    @Test
     fun `old heart rates do not count`() {
         val sim = Sim(v4, strap = false)
         sim.run(10_000)
