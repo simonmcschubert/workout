@@ -98,6 +98,7 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
             }
             app.recorder.note("app", "the PM5 dropped out while getting the workout")
         }
+        app.recorder.note("app", Recording.ALONE)
         return Mode.ALONE
     }
 
@@ -155,7 +156,18 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
 
     private suspend fun listen(session: Session) {
         try {
-            delay(AFTER_MS)
+            withTimeoutOrNull(AFTER_MS) {
+                var totals = session.workout()?.totals
+                while (true) {
+                    delay(SAVE_MS)
+                    val workout = session.workout()
+                    if (workout == null || workout.totals == totals) continue
+                    // The PM5 may have been away at the end. The battery may not last until the end of this.
+                    totals = workout.totals
+                    val trace = session.trace()
+                    withContext(Dispatchers.IO) { app.store.complete(workout, trace) }
+                }
+            }
         } finally {
             // Also when the next workout cuts it short.
             withContext(NonCancellable) {
@@ -190,6 +202,7 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
             scope.launch { end(null) }
             if (pm5Connected) terminate()
         } else {
+            app.recorder.note("app", Recording.STOPPED)
             // When it is ending already, the PM5 knows.
             if (session.stage != Live.Stage.ENDING && (pm5Connected || session.mode != Mode.ALONE)) terminate()
             session.stop(SystemClock.elapsedRealtime())

@@ -75,11 +75,12 @@ class Recorder(context: Context) {
             val part = File(dir, file.name + ".part")
             try {
                 FileOutputStream(part).use { out ->
-                    val zip = GZIPOutputStream(out)
-                    file.inputStream().use { it.copyTo(zip) }
-                    zip.finish()
-                    // Before the original goes, for the case of an empty battery.
-                    out.fd.sync()
+                    GZIPOutputStream(out).use { zip ->
+                        file.inputStream().use { it.copyTo(zip) }
+                        zip.finish()
+                        // Before the original goes, for the case of an empty battery.
+                        out.fd.sync()
+                    }
                 }
                 // The workout may have been deleted meanwhile.
                 if (part.renameTo(packed(file)) && !file.delete()) packed(file).delete()

@@ -169,17 +169,21 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
             is Signal.IntervalMore -> signal.result.let { more ->
                 split(more.number) { it.copy(strokeRate = more.strokeRate, kcal = more.kcal, watts = more.watts, dragFactor = more.dragFactor) }
             }
-            is Signal.End -> {
+            is Signal.End -> if (!isOther(signal.summary.logged)) {
                 end = Timed(signal.summary, now)
                 endHeard = heard(now)
             }
-            is Signal.EndMore -> endMore = signal.summary
+            is Signal.EndMore -> if (!isOther(signal.summary.logged)) endMore = signal.summary
             is Signal.Monitor -> if (mode != Mode.ALONE) {
                 connected = signal.connected
                 connectedAt = now
             }
         }
     }
+
+    /** Whether a summary is of the workout before, whose last heart rate may come after this one has its own. */
+    private fun isOther(logged: Long): Boolean =
+        stage == Live.Stage.ENDING && end.let { it != null && it.at >= endingSince && it.value.logged != logged }
 
     /** What still arrives once the workout is over: heart rate, and the PM5's summary with the one after a minute. */
     private fun afterwards(signal: Signal, now: Long) {

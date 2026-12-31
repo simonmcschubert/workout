@@ -8,10 +8,12 @@ package io.github.simonmcschubert.workout.core
 fun replay(workout: Workout, recording: List<Entry>): Pair<Workout, Trace> {
     val entries = recording.filter { it.atMs >= 0 }
     val notes = entries.filterIsInstance<Entry.Note>()
-    val ready = notes.find { it.source == "app" && (it.text == Recording.TAKEN || it.text == Recording.REFUSED) }
-    val mode = if (ready == null) Mode.ALONE else if (ready.text == Recording.TAKEN) Mode.PM5_LEADS else Mode.APP_LEADS
+    val ready = notes.find { it.source == "app" && it.text in MODES }
+    val mode = MODES[ready?.text] ?: Mode.ALONE
     val session = Session(workout.plan, mode, workout.startedAt, ready?.atMs ?: 0, origin = 0)
     val terminate = Csafe.TERMINATE.toHex()
+    // Older versions did not note it. The command comes later when the PM5 was away, and may be repeated.
+    val stopNoted = notes.any { it.isStop }
 
     var now = 0L
     for (entry in entries) {
@@ -22,13 +24,14 @@ fun replay(workout: Workout, recording: List<Entry>): Pair<Workout, Trace> {
             session.tick(now)
         }
         when (entry) {
-            is Entry.Note -> if (entry.source == "pm5") {
+            is Entry.Note -> if (entry.isStop) {
+                session.stop(entry.atMs)
+            } else if (entry.source == "pm5") {
                 if (entry.text == Recording.CONNECTED) session.receive(Signal.Monitor(true), entry.atMs)
                 if (entry.breaksOff) session.receive(Signal.Monitor(false), entry.atMs)
             }
             is Entry.Packet -> when {
-                entry.source == "app" -> if (entry.hex == terminate && entry.atMs > (ready?.atMs ?: 0)) {
-                    // The app repeats it until the PM5 answers.
+                entry.source == "app" -> if (!stopNoted && entry.hex == terminate && entry.atMs > (ready?.atMs ?: 0)) {
                     if (session.stage != Live.Stage.ENDING) session.stop(entry.atMs)
                 }
                 else -> entry.signal()?.let { session.receive(it, entry.atMs) }
@@ -39,6 +42,10 @@ fun replay(workout: Workout, recording: List<Entry>): Pair<Workout, Trace> {
     val found = session.workout() ?: return workout to session.trace()
     return workout.withDetailsOf(found) to session.trace()
 }
+
+private val MODES = mapOf(Recording.TAKEN to Mode.PM5_LEADS, Recording.REFUSED to Mode.APP_LEADS, Recording.ALONE to Mode.ALONE)
+
+private val Entry.Note.isStop get() = source == "app" && text == Recording.STOPPED
 
 private val Entry.Note.breaksOff get() = listOf("disconnected", "no answer", "silent").any(text::startsWith)
 

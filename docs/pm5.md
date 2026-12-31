@@ -49,6 +49,8 @@ rule it is `60`, which the app sends.
 One line per packet or note, separated by tabs: milliseconds since the start,
 source (`pm5`, `strap`, `app` for commands), channel, bytes as hex. Notes have the channel
 `note`. Notes from before the start have a negative time.
+Some notes of the app say how the workout began and when the rower ended it. `replay`
+needs their exact text, see `Recording`.
 
 ## Seen on a real PM5
 

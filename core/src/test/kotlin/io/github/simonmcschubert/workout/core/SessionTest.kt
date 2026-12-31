@@ -185,35 +185,85 @@ class SessionTest {
     }
 
     @Test
-    fun `a recording with a silent PM5 and a repeated stop gives the same workout again`() {
-        val sim = Sim(v4)
-        val recording = mutableListOf<Entry>(Entry.Note(1000, "app", Recording.TAKEN))
-        sim.recording = recording
-        fun at() = sim.now - sim.origin
-        sim.run(3000 + 60_000)
-        // Silent over the change to the rest and back: only the note tells.
-        recording += Entry.Note(at(), "pm5", "silent for 10 s")
-        sim.connect(false)
-        sim.run(400_000)
-        recording += Entry.Note(at(), "pm5", Recording.CONNECTED)
-        sim.connect(true)
-        sim.run(60_000)
-        // The connection is dead, so the app sends the stop again and again.
-        recording += Entry.Packet(at(), "app", "0021", Csafe.TERMINATE.toHex())
-        sim.session.stop(sim.now)
-        sim.connected = false
-        repeat(3) {
+    fun `a recording gives the same workout again when it was stopped while the PM5 was away`() {
+        for (finishNow in listOf(false, true)) {
+            val sim = Sim(v4)
+            val recording = mutableListOf<Entry>(Entry.Note(1000, "app", Recording.TAKEN))
+            sim.recording = recording
+            fun note(source: String, text: String) { recording += Entry.Note(sim.now - sim.origin, source, text) }
+            sim.run(3000 + 60_000)
+            note("pm5", "silent for 10000 ms, connecting again")
+            sim.connect(false)
+            sim.run(5000)
+            note("app", Recording.STOPPED)
+            sim.session.stop(sim.now)
             sim.run(2000)
-            recording += Entry.Packet(at(), "app", "0021", Csafe.TERMINATE.toHex())
+            if (finishNow) {
+                note("app", Recording.STOPPED)
+                sim.session.stop(sim.now)
+            }
+            val workout = sim.finish()
+            // Later than the session waits. The app sends the command until the PM5 answers.
+            sim.now += 5000
+            note("pm5", Recording.CONNECTED)
+            sim.connect(true)
+            repeat(2) { recording += Entry.Packet(sim.now - sim.origin, "app", "0021", Csafe.TERMINATE.toHex()) }
+            sim.deliver(sim.pm5.receive(Csafe.TERMINATE).second)
+            val (again, trace) = replay(workout, recording)
+            assertEquals(emptyList<Split>(), again.splits)
+            // After the end the app only adds the totals.
+            assertEquals(workout.copy(totals = sim.session.workout()!!.totals), again)
+            assertEquals(sim.session.trace(), trace)
         }
+    }
+
+    @Test
+    fun `a recording gives the same strokes again when the row began without the PM5`() {
+        val sim = Sim(Plan("a", 1, 20), mode = Mode.ALONE)
+        // The rower first waited 30 seconds for it.
+        val waited = 30_000L
+        val recording = mutableListOf<Entry>()
+        sim.recording = recording
+        sim.finish()
+        val shifted = recording.map { (it as Entry.Packet).copy(atMs = it.atMs + waited) }
+        val session = Session(Plan("a", 1, 20), Mode.ALONE, 0, 1000 + waited, origin = 0)
+        val end = shifted.last().atMs
+        var i = 0
+        for (now in 1000 + waited..end step 100) {
+            while (i < shifted.size && shifted[i].atMs <= now) shifted[i++].let { packet ->
+                val bytes = packet.hex.hexToBytes()
+                val signal = if (packet.source == "strap") Signal.Strap(HeartRate.parse(bytes)!!) else Signal.parse(packet.channel.toInt(16), bytes)
+                session.receive(signal!!, packet.atMs)
+            }
+            session.tick(now)
+        }
+        val workout = session.workout()!!
+        assertTrue(session.trace().strokes.isNotEmpty())
+        val bare = workout.copy(rounds = workout.rounds.map { it.copy(at = null) })
+        val (again, trace) = replay(bare, listOf(Entry.Note(1000 + waited, "app", Recording.ALONE)) + shifted)
+        assertEquals(session.trace().strokes.map { it.number }, trace.strokes.map { it.number })
+        assertEquals(workout.rounds[0].at!!.toDouble(), again.rounds[0].at!!.toDouble(), 200.0)
+    }
+
+    @Test
+    fun `the last heart rate of the workout before does not replace the summary`() {
+        val sim = Sim(v4)
+        sim.run(3000 + 60_000)
+        sim.connect(false)
+        sim.run(500)
+        sim.session.stop(sim.now)
+        sim.run(2000)
         sim.connected = true
-        sim.deliver(sim.pm5.receive(Csafe.TERMINATE).second)
+        sim.session.receive(Signal.Monitor(true), sim.now)
+        val packets = sim.pm5.receive(Csafe.TERMINATE).second
+        // Its second half gets lost.
+        sim.deliver(packets.filter { it.first == Pm5.SUMMARY })
+        val summary = EndSummary.parse(sim.pm5.lastSummary)!!
+        sim.session.receive(Signal.End(summary.copy(logged = summary.logged - 1, distanceDm = 40_000)), sim.now)
+        sim.session.receive(Signal.EndMore(EndExtra(summary.logged - 1, 1, 1, 1)), sim.now)
         val workout = sim.finish()
-        assertEquals(sim.pm5.meters.toInt(), workout.meters)
-        val (again, trace) = replay(workout.copy(splits = emptyList(), totals = null), recording)
-        assertEquals(workout.splits, again.splits)
-        assertEquals(workout.totals, again.totals)
-        assertEquals(sim.session.trace(), trace)
+        assertEquals(sim.pm5.meters, workout.meters!!.toDouble(), 1.0)
+        assertNull(workout.totals!!.kcal)
     }
 
     @Test
