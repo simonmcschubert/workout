@@ -40,6 +40,11 @@ class RecordingWriter(private val out: Writer) : Closeable {
 }
 
 object Recording {
+    /** Notes of the app that [replay] needs, or needs to tell apart. */
+    const val TAKEN = "the PM5 has the workout"
+    const val REFUSED = "the PM5 did not take the workout"
+    const val CONNECTED = "connected"
+
     /** Skips lines it cannot read, for example a last line cut off by a crash. */
     fun parse(text: String): List<Entry> = text.lineSequence().mapNotNull(::parseLine).toList()
 

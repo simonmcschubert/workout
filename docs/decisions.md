@@ -1,7 +1,13 @@
 # Decisions
 
 - **No internet permission.** Anyone can check it on the phone. It rules out
-  uploads and crash reports; workouts leave the app only by copy or saved file.
+  uploads and crash reports; workouts leave the app only by copy, saved file or
+  Health Connect, if allowed.
+- **Health Connect through Android itself,** without a library, and only for writing.
+  Each workout is one record per type with a fixed id, so writing it again
+  replaces it. What fails is written the next time the app opens.
+- **Health Connect gets the PM5's numbers:** distance, calories, power and speed
+  without the rests. The heart rate is complete.
 - **The app sets the workout on the PM5,** which then leads: it starts with the
   first stroke, ends the rounds and measures the meters. The app follows, so
   both always show the same round. The PM5 keeps counting while the connection
@@ -27,12 +33,16 @@
   Shapes, colors and sizes are the app's own, in `Parts.kt`.
 - **`core` has no Android code,** so protocol and interval logic run as fast
   tests on any machine.
-- **Heart rate is kept as time per bpm.** Average, maximum and zones follow from
-  it, so old workouts adapt when the zone limits change.
+- **Heart rate is kept twice.** Time per bpm gives average, maximum and zones, so
+  old workouts adapt when the zone limits change. Every reading with its time is
+  in a table of its own with the strokes, because the list of workouts is read often.
+- **The app listens for 75 seconds after the end.** The heart rate one minute after
+  shows how fast the heart recovers, and the PM5 then sends its summary again.
 - **Workouts are stored as JSON in the database,** the same as in the backup. A
   new field needs a default value, but no migration.
-- **Raw packets of the last ten workouts are kept,** not decoded values. A mistake
-  in the decoding can then be fixed and checked against the same recording.
+- **Raw packets of all workouts are kept,** compressed. A mistake in the decoding can
+  then be fixed and checked against the same recording, and a later version can
+  read more from it: `replay` does so for workouts without a heart rate curve.
 - **The phone's own condensed font** for the numbers. Nothing to bundle, and the
   digits fill the width.
 - **A tap before the first connection.** In a gym there are several monitors and

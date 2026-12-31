@@ -2,6 +2,7 @@ package io.github.simonmcschubert.workout
 
 import android.content.Context
 import androidx.core.content.edit
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -15,6 +16,7 @@ import io.github.simonmcschubert.workout.core.AppJson
 import io.github.simonmcschubert.workout.core.Backup
 import io.github.simonmcschubert.workout.core.Plan
 import io.github.simonmcschubert.workout.core.Settings
+import io.github.simonmcschubert.workout.core.Trace
 import io.github.simonmcschubert.workout.core.Workout
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +28,13 @@ import kotlinx.coroutines.flow.map
 @Entity(tableName = "workout")
 data class WorkoutRow(@PrimaryKey val startedAt: Long, val finished: Boolean, val data: String)
 
+/**
+ * The course of a workout, as JSON. It is a table of its own, because the list of
+ * workouts is read often. [changedAt] is newer than [syncedAt] until Health Connect has it.
+ */
+@Entity(tableName = "trace")
+data class TraceRow(@PrimaryKey val startedAt: Long, val data: String, val changedAt: Long, val syncedAt: Long = 0)
+
 @Entity(tableName = "plan")
 data class PlanRow(@PrimaryKey val id: String, val data: String)
 
@@ -36,6 +45,39 @@ interface Rows {
 
     @Query("SELECT * FROM workout WHERE NOT finished ORDER BY startedAt")
     suspend fun unfinished(): List<WorkoutRow>
+
+    @Query("SELECT * FROM workout WHERE startedAt = :startedAt")
+    suspend fun workout(startedAt: Long): WorkoutRow?
+
+    @Query("SELECT * FROM workout WHERE finished AND startedAt NOT IN (SELECT startedAt FROM trace)")
+    suspend fun withoutTrace(): List<WorkoutRow>
+
+    @Query("SELECT data FROM trace WHERE startedAt = :startedAt")
+    fun trace(startedAt: Long): Flow<String?>
+
+    @Query("SELECT * FROM trace WHERE startedAt = :startedAt")
+    suspend fun traceRow(startedAt: Long): TraceRow?
+
+    @Query("SELECT startedAt FROM trace")
+    suspend fun traces(): List<Long>
+
+    @Query("SELECT startedAt FROM trace WHERE changedAt > syncedAt ORDER BY startedAt")
+    suspend fun unsynced(): List<Long>
+
+    @Query("UPDATE trace SET syncedAt = :version WHERE startedAt = :startedAt")
+    suspend fun synced(startedAt: Long, version: Long)
+
+    @Query("UPDATE trace SET changedAt = max(:now, changedAt + 1) WHERE startedAt = :startedAt")
+    suspend fun changed(startedAt: Long, now: Long)
+
+    @Query("UPDATE trace SET changedAt = max(:now, changedAt + 1)")
+    suspend fun allChanged(now: Long)
+
+    @Upsert
+    suspend fun putTraces(traces: List<TraceRow>)
+
+    @Query("DELETE FROM trace WHERE startedAt = :startedAt")
+    suspend fun deleteTrace(startedAt: Long)
 
     @Query("SELECT * FROM plan ORDER BY id")
     fun plans(): Flow<List<PlanRow>>
@@ -53,13 +95,26 @@ interface Rows {
     suspend fun deletePlan(id: String)
 
     @Transaction
-    suspend fun putAll(workouts: List<WorkoutRow>, plans: List<PlanRow>) {
+    suspend fun putAll(workouts: List<WorkoutRow>, plans: List<PlanRow>, traces: List<TraceRow>) {
         put(workouts)
         putPlans(plans)
+        putTraces(traces)
+    }
+
+    @Transaction
+    suspend fun put(workout: WorkoutRow, trace: TraceRow) {
+        put(listOf(workout))
+        putTraces(listOf(trace))
+    }
+
+    @Transaction
+    suspend fun deleteAll(startedAt: Long) {
+        delete(startedAt)
+        deleteTrace(startedAt)
     }
 }
 
-@Database(entities = [WorkoutRow::class, PlanRow::class], version = 1)
+@Database(entities = [WorkoutRow::class, PlanRow::class, TraceRow::class], version = 2, autoMigrations = [AutoMigration(1, 2)])
 abstract class AppDatabase : RoomDatabase() {
     abstract fun rows(): Rows
 }
@@ -93,9 +148,45 @@ class Store(context: Context) {
         get() = preferences.getBoolean(GUIDED, false)
         set(seen) = preferences.edit { putBoolean(GUIDED, seen) }
 
-    suspend fun save(workout: Workout, finished: Boolean = true) = rows.put(listOf(row(workout, finished)))
+    suspend fun save(workout: Workout, finished: Boolean = true) {
+        rows.put(listOf(row(workout, finished)))
+        rows.changed(workout.startedAt, System.currentTimeMillis())
+    }
 
-    suspend fun delete(workout: Workout) = rows.delete(workout.startedAt)
+    /** A finished workout with its course. */
+    suspend fun save(workout: Workout, trace: Trace) = rows.put(row(workout, true), row(workout.startedAt, trace))
+
+    /** Adds what arrived after the end, unless the workout was deleted meanwhile. A corrected distance stays. */
+    suspend fun complete(workout: Workout, trace: Trace) {
+        val saved = rows.workout(workout.startedAt) ?: return
+        save(AppJson.decodeFromString<Workout>(saved.data).copy(totals = workout.totals), trace)
+    }
+
+    suspend fun delete(workout: Workout) = rows.deleteAll(workout.startedAt)
+
+    fun trace(startedAt: Long): Flow<Trace?> = rows.trace(startedAt).map { data -> data?.let { AppJson.decodeFromString(it) } }
+
+    /** Finished workouts from before their course was kept, or whose app was killed. */
+    suspend fun withoutTrace(): List<Workout> = rows.withoutTrace().map { AppJson.decodeFromString(it.data) }
+
+    suspend fun unsynced(): List<Long> = rows.unsynced()
+
+    /** The workout, its course and the version of both. */
+    suspend fun forHealth(startedAt: Long): Triple<Workout, Trace, Long>? {
+        val trace = rows.traceRow(startedAt) ?: return null
+        val workout = rows.workout(startedAt) ?: return null
+        return Triple(AppJson.decodeFromString(workout.data), AppJson.decodeFromString(trace.data), trace.changedAt)
+    }
+
+    suspend fun synced(startedAt: Long, version: Long) = rows.synced(startedAt, version)
+
+    /** Has every workout written again when Health Connect allows more than the last time. */
+    suspend fun healthAccess(allowed: Set<String>) {
+        val before = preferences.getStringSet(HEALTH, null).orEmpty()
+        if (allowed == before) return
+        if (!before.containsAll(allowed)) rows.allChanged(System.currentTimeMillis())
+        preferences.edit { putStringSet(HEALTH, allowed) }
+    }
 
     suspend fun save(plan: Plan) = rows.putPlans(listOf(row(plan)))
 
@@ -111,16 +202,28 @@ class Store(context: Context) {
         workout.startedAt
     }.lastOrNull()
 
-    suspend fun backup() = Backup(Backup.VERSION, workouts.first(), plans.first(), settings.value)
+    /** The traces one by one, because together they may not fit into one answer of the database. */
+    suspend fun backup() = Backup(
+        Backup.VERSION, workouts.first(), plans.first(), settings.value,
+        rows.traces().mapNotNull { id -> rows.traceRow(id)?.let { id to AppJson.decodeFromString<Trace>(it.data) } }.toMap(),
+    )
 
     /** Adds what the backup holds. Workouts that are only on the phone stay. */
     suspend fun restore(backup: Backup) {
-        rows.putAll(backup.workouts.map { row(it, true) }, backup.plans.map(::row))
+        val ids = backup.workouts.map { it.startedAt }.toSet()
+        rows.putAll(
+            backup.workouts.map { row(it, true) }, backup.plans.map(::row),
+            backup.traces.filterKeys { it in ids }.map { (startedAt, trace) -> row(startedAt, trace) },
+        )
+        // Workouts of an old backup without their course may replace corrected ones that have it.
+        rows.allChanged(System.currentTimeMillis())
         change(backup.settings)
     }
 
     private fun row(workout: Workout, finished: Boolean) =
         WorkoutRow(workout.startedAt, finished, AppJson.encodeToString(workout))
+
+    private fun row(startedAt: Long, trace: Trace) = TraceRow(startedAt, AppJson.encodeToString(trace), System.currentTimeMillis())
 
     private fun row(plan: Plan) = PlanRow(plan.id, AppJson.encodeToString(plan))
 
@@ -128,5 +231,6 @@ class Store(context: Context) {
         const val SETTINGS = "settings"
         const val CHOSEN = "plan"
         const val GUIDED = "guided"
+        const val HEALTH = "health"
     }
 }

@@ -46,7 +46,10 @@ class WorkoutTest {
 
     @Test
     fun `a backup comes back unchanged`() {
-        val backup = Backup(Backup.VERSION, listOf(workout), Plan.BUILT_IN, Settings(Zones(listOf(1, 2, 3, 4).map { it + 100 })))
+        val trace = Trace(mapOf(850L to 120, 1850L to 121), listOf(Stroke(900, 1, watts = 200)))
+        val backup = Backup(
+            Backup.VERSION, listOf(workout), Plan.BUILT_IN, Settings(Zones(listOf(1, 2, 3, 4).map { it + 100 })), mapOf(workout.startedAt to trace),
+        )
         assertEquals(backup, Backup.decode(backup.encode()))
     }
 

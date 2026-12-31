@@ -5,15 +5,14 @@ import kotlin.math.sin
 
 /**
  * A PM5 with a steady rower for the emulator and tests. It understands the
- * frames of [Csafe] and sends the bytes a real PM5 would send. How a real one
- * counts across intervals is not documented, hence [restarts].
+ * frames of [Csafe] and sends the bytes a real PM5 would send.
  */
 class FakePm5(
     private val paceMs: Int = 120_000,
     private val restPaceMs: Int? = 240_000,
     /** How long the rower waits once a workout is set. */
     private val waitMs: Long = 3000,
-    /** Whether time and distance start again with each interval. */
+    /** Whether time and distance start again with each interval. Those of a PM5 with firmware 459 do. */
     private val restarts: Boolean = true,
     private val refuses: Boolean = false,
 ) {
@@ -27,6 +26,10 @@ class FakePm5(
     private var workMs = 0L
     private val roundM = mutableListOf<Double>()
     private var restM = 0.0
+    private var strokes = 0
+    var lastSummary = ByteArray(0)
+        private set
+    private var sinceStroke = 0L
 
     /** What the PM5 would show as the result. */
     val meters: Double get() = roundM.sum()
@@ -83,6 +86,8 @@ class FakePm5(
         phaseM = 0.0
         workMs = 0
         restM = 0.0
+        strokes = 0
+        sinceStroke = 0
         roundM.clear()
     }
 
@@ -102,9 +107,14 @@ class FakePm5(
             val phase = phases[index]
             val step = minOf(left, (phase.ms ?: Long.MAX_VALUE) - phaseMs)
             row(phase, step)
+            sinceStroke += step
+            if (phase.work && sinceStroke >= STROKE_MS) {
+                sinceStroke = 0
+                packets += stroke()
+            }
             left -= step
             if (phaseMs == phase.ms) {
-                if (!phase.work || phases.getOrNull(index + 1)?.work != false) packets += result(phase.round)
+                if (!phase.work || phases.getOrNull(index + 1)?.work != false) packets += results(phase.round)
                 if (index == phases.lastIndex) packets += end(10) else enter(index + 1)
             }
         }
@@ -129,23 +139,66 @@ class FakePm5(
         phaseMs = 0
         phaseM = 0.0
         val phase = phases[next]
+        if (phase.work) strokes = 0
         if (phase.work) roundM += 0.0
         state = if (!phase.work) 3 else if (type == Pm5.VARIABLE_INTERVAL) 4 else 1
     }
 
     private fun end(newState: Int): List<Pair<Int, ByteArray>> {
         if (!rowing) return emptyList()
-        val cut = if (newState == 11 && phases.size > 1) listOf(result(phases[index].round)) else emptyList()
+        val cut = if (newState == 11 && phases.size > 1) results(phases[index].round) else emptyList()
         state = newState
         val summary = ByteArray(20)
+        summary.put(0, LOGGED, 4)
         summary.put(4, (workMs / 10).toInt(), 3)
         summary.put(7, whole(meters * 10), 3)
+        summary.put(10, 26, 1)
+        summary.put(15, 120, 1)
         summary.put(17, type, 1)
-        return cut + (Pm5.SUMMARY to summary)
+        val more = ByteArray(19)
+        more.put(0, LOGGED, 4)
+        more.put(8, kcal(workMs), 2)
+        more.put(10, watts, 2)
+        more.put(12, whole(restM), 3)
+        lastSummary = summary
+        return cut + (Pm5.SUMMARY to summary) + (Pm5.SUMMARY_MORE to more)
+    }
+
+    /** Concept2's formula. */
+    private val watts = (2.8 / (paceMs / 500_000.0).let { it * it * it }).roundToInt()
+
+    private fun kcal(ms: Long): Int = ((watts * 4 * 0.8604 + 300) * ms / 3_600_000).toInt()
+
+    private fun stroke(): List<Pair<Int, ByteArray>> {
+        strokes++
+        val data = ByteArray(20)
+        data.put(6, 132, 1)
+        data.put(7, 60, 1)
+        data.put(8, 170, 2)
+        data.put(10, (STROKE_MS * 50_000 / paceMs).toInt(), 2)
+        data.put(12, 1900, 2)
+        data.put(14, 1300, 2)
+        data.put(16, 6000, 2)
+        data.put(18, strokes, 2)
+        val power = ByteArray(15)
+        power.put(3, watts, 2)
+        power.put(7, strokes, 2)
+        return listOf(Pm5.STROKE to data, Pm5.STROKE_POWER to power)
+    }
+
+    private fun results(round: Int): List<Pair<Int, ByteArray>> {
+        val more = ByteArray(19)
+        more.put(3, 26, 1)
+        more.put(8, kcal(phases.first { it.round == round }.ms ?: workMs), 2)
+        more.put(14, watts, 2)
+        more.put(16, 120, 1)
+        more.put(17, round, 1)
+        return listOf(result(round), Pm5.INTERVAL_MORE to more)
     }
 
     private fun result(round: Int): Pair<Int, ByteArray> {
         val packet = ByteArray(18)
+        packet.put(6, ((phases.first { it.round == round }.ms ?: workMs) / 100).toInt(), 3)
         packet.put(9, whole(roundM[round - 1]), 3)
         packet.put(17, round, 1)
         return Pm5.INTERVAL to packet
@@ -168,11 +221,18 @@ class FakePm5(
         val pace = if (!rowing) 0 else if (phase!!.work) paceMs else restPaceMs ?: 0
         val additional = ByteArray(17)
         additional.put(0, (time / 10).toInt(), 3)
+        additional.put(3, if (pace == 0) 0 else 500_000_000 / pace, 2)
         additional.put(5, if (pace == 0) 0 else if (phase!!.work) 26 else 16, 1)
         additional.put(6, 255, 1)
         additional.put(7, pace / 10, 2)
-        if (phase?.work == false) additional.put(13, ((phase.ms!! - phaseMs) / 10).toInt(), 3)
+        // Whole seconds and behind, like a real one.
+        if (phase?.work == false) additional.put(13, minOf(phase.ms!! / 10, (phase.ms - phaseMs) / 1000 * 100 + 191).toInt(), 3)
         return listOf(Pm5.GENERAL_STATUS to general, Pm5.ADDITIONAL_STATUS to additional)
+    }
+
+    private companion object {
+        const val STROKE_MS = 2500L
+        const val LOGGED = 0x05303533
     }
 }
 

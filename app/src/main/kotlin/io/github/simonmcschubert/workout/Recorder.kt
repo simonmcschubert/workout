@@ -11,15 +11,19 @@ import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 
 /**
- * Writes what the devices send into one file per workout. When a workout looks
- * wrong, this shows whether the PM5, the connection or the app was at fault.
+ * Writes everything the devices send into one file per workout. When a workout looks
+ * wrong, this shows whether the PM5, the connection or the app was at fault, and a
+ * later version can read from it what this one did not.
  */
 class Recorder(context: Context) {
     private val dir = File(context.filesDir, "recordings").apply { mkdirs() }
     private var writer: RecordingWriter? = null
     private var openedAt = 0L
+    private var current: File? = null
 
     /** Notes from before the workout, such as what the devices offer. */
     private val earlier = ArrayDeque<Entry.Note>()
@@ -27,8 +31,8 @@ class Recorder(context: Context) {
     @Synchronized
     fun start(startedAt: Long) {
         stop()
-        dir.listFiles().orEmpty().sortedByDescending { it.name }.drop(KEEP - 1).forEach { it.delete() }
         openedAt = SystemClock.elapsedRealtime()
+        current = path(startedAt)
         // Without raw data the workout itself still counts, so a full disk must not stop it.
         writer = try {
             RecordingWriter(path(startedAt).bufferedWriter())
@@ -43,10 +47,41 @@ class Recorder(context: Context) {
     fun stop() {
         writer?.let { runCatching { it.close() } }
         writer = null
+        current = null
     }
 
-    /** The raw data of a workout; the app keeps the last [KEEP]. */
-    fun file(startedAt: Long): File? = path(startedAt).takeIf { it.exists() }
+    /** Packs finished recordings, which makes them about seven times smaller. Takes a moment. */
+    fun pack() {
+        for (file in dir.listFiles().orEmpty().filter { it.extension == "tsv" }) {
+            if (synchronized(this) { file == current }) continue
+            val part = File(dir, file.name + ".part")
+            try {
+                GZIPOutputStream(part.outputStream()).use { out -> file.inputStream().use { it.copyTo(out) } }
+                if (part.renameTo(packed(file))) file.delete()
+            } catch (_: IOException) {
+                part.delete()
+            }
+        }
+    }
+
+    /** The name for the raw data of a workout, or null when there is none. */
+    fun name(startedAt: Long): String? = path(startedAt).takeIf { it.exists() || packed(it).exists() }?.name
+
+    /** The raw data of a workout. */
+    @Throws(IOException::class)
+    fun read(startedAt: Long): ByteArray {
+        val file = path(startedAt)
+        return if (file.exists()) file.readBytes() else GZIPInputStream(packed(file).inputStream()).use { it.readBytes() }
+    }
+
+    fun delete(startedAt: Long) {
+        val file = path(startedAt)
+        if (synchronized(this) { file == current }) stop()
+        file.delete()
+        packed(file).delete()
+    }
+
+    private fun packed(file: File) = File(dir, file.name + ".gz")
 
     private fun path(startedAt: Long): File {
         val time = Instant.ofEpochMilli(startedAt).atZone(ZoneId.of("UTC"))
@@ -75,7 +110,6 @@ class Recorder(context: Context) {
     }
 
     private companion object {
-        const val KEEP = 10
         const val MAX_EARLIER = 300
     }
 }

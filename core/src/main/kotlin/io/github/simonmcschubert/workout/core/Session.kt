@@ -6,8 +6,12 @@ import kotlin.math.abs
 sealed interface Signal {
     data class General(val status: GeneralStatus) : Signal
     data class Additional(val status: AdditionalStatus) : Signal
+    data class Stroke(val data: StrokeData) : Signal
+    data class Power(val data: StrokePower) : Signal
     data class Interval(val result: IntervalResult) : Signal
+    data class IntervalMore(val result: IntervalExtra) : Signal
     data class End(val summary: EndSummary) : Signal
+    data class EndMore(val summary: EndExtra) : Signal
     data class Strap(val rate: HeartRate) : Signal
     data class Monitor(val connected: Boolean) : Signal
 
@@ -16,8 +20,12 @@ sealed interface Signal {
         fun parse(id: Int, bytes: ByteArray): Signal? = when (id) {
             Pm5.GENERAL_STATUS -> GeneralStatus.parse(bytes)?.let(::General)
             Pm5.ADDITIONAL_STATUS -> AdditionalStatus.parse(bytes)?.let(::Additional)
+            Pm5.STROKE -> StrokeData.parse(bytes)?.let(::Stroke)
+            Pm5.STROKE_POWER -> StrokePower.parse(bytes)?.let(::Power)
             Pm5.INTERVAL -> IntervalResult.parse(bytes)?.let(::Interval)
+            Pm5.INTERVAL_MORE -> IntervalExtra.parse(bytes)?.let(::IntervalMore)
             Pm5.SUMMARY -> EndSummary.parse(bytes)?.let(::End)
+            Pm5.SUMMARY_MORE -> EndExtra.parse(bytes)?.let(::EndMore)
             else -> null
         }
     }
@@ -59,10 +67,14 @@ data class Live(
 
 /**
  * One workout from start to finish. All times are milliseconds of one steady
- * clock. Call [tick] several times a second and [receive] for each signal.
+ * clock. Call [tick] several times a second and [receive] for each signal, also
+ * for a while after the end: the heart rate goes on and the PM5 may add to its results.
+ *
+ * [startedAt] is the time of day and [origin] the same moment on the steady clock.
  */
-class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: Long) {
+class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: Long, private val origin: Long = now) {
     private class RoundData {
+        var at = 0L
         var ms = 0L
         var measuredDm = 0
         var gap = false
@@ -93,6 +105,15 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
     private var additional: Timed<AdditionalStatus>? = null
     private var strap: Timed<Int>? = null
     private var end: Timed<EndSummary>? = null
+    private var endMore: EndExtra? = null
+
+    private val heart = mutableMapOf<Long, Int>()
+    private var heartAt = Long.MIN_VALUE / 2
+    private val strokes = mutableListOf<Stroke>()
+    private val splits = sortedMapOf<Int, Split>()
+
+    /** What [live] showed last: a result of the PM5 without its decimals must not take a meter away again. */
+    private var shownMeters = 0
 
     /** Round by interval number of the PM5: it sends a result again when the rest is over. */
     private val resultRounds = mutableMapOf<Int, RoundData>()
@@ -113,19 +134,77 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
     fun takeCues(): List<Cue> = cues.toList().also { cues.clear() }
 
     fun receive(signal: Signal, now: Long) {
-        if (stage == Live.Stage.DONE) return
+        if (stage == Live.Stage.DONE) return afterwards(signal, now)
         when (signal) {
-            is Signal.Strap -> if (signal.rate.contact != false && signal.rate.bpm > 0) strap = Timed(signal.rate.bpm, now)
+            is Signal.Strap -> strap(signal.rate, now)
             is Signal.Additional -> if (mode != Mode.ALONE || signal.status.heartRate != null) {
                 additional = Timed(signal.status, now)
+                heart(signal.status, now)
                 followRest(signal.status, now)
             }
             is Signal.General -> if (mode != Mode.ALONE) general(signal.status, now)
-            is Signal.Interval -> if (mode == Mode.PM5_LEADS && plan.rounds > 1) result(signal.result)
+            is Signal.Stroke -> signal.data.let { data ->
+                stroke(data.number, now) {
+                    it.copy(
+                        lengthCm = data.lengthCm, driveMs = data.driveMs, recoveryMs = data.recoveryMs, distanceCm = data.distanceCm,
+                        peakForce = data.peakForce, averageForce = data.averageForce, work = data.work,
+                    )
+                }
+            }
+            is Signal.Power -> stroke(signal.data.number, now) { it.copy(watts = signal.data.watts) }
+            is Signal.Interval -> {
+                split(signal.result.number) { it.copy(ms = signal.result.ms, meters = signal.result.meters, restMeters = signal.result.restMeters) }
+                if (mode == Mode.PM5_LEADS && plan.rounds > 1) result(signal.result)
+            }
+            is Signal.IntervalMore -> signal.result.let { more ->
+                split(more.number) { it.copy(strokeRate = more.strokeRate, kcal = more.kcal, watts = more.watts, dragFactor = more.dragFactor) }
+            }
             is Signal.End -> end = Timed(signal.summary, now)
+            is Signal.EndMore -> endMore = signal.summary
             is Signal.Monitor -> if (mode != Mode.ALONE) connected = signal.connected
         }
     }
+
+    /** What still arrives once the workout is over: heart rate, and the PM5's summary with the one after a minute. */
+    private fun afterwards(signal: Signal, now: Long) {
+        when (signal) {
+            is Signal.Strap -> strap(signal.rate, now)
+            is Signal.Additional -> heart(signal.status, now)
+            is Signal.End -> if (signal.summary.logged == end?.value?.logged) end = Timed(signal.summary, now)
+            else -> Unit
+        }
+    }
+
+    private fun strap(rate: HeartRate, now: Long) {
+        if (rate.contact == false || rate.bpm <= 0) return
+        strap = Timed(rate.bpm, now)
+        heart[now - origin] = rate.bpm
+    }
+
+    /** Once a second what the PM5 receives, while the strap does not reach the phone. */
+    private fun heart(status: AdditionalStatus, now: Long) {
+        if (status.heartRate == null || strap.let { it != null && now - it.at < FRESH_MS } || now - heartAt < 1000) return
+        heartAt = now
+        heart[now - origin] = status.heartRate
+    }
+
+    /** Several packets describe one stroke. */
+    private fun stroke(number: Int, now: Long, change: (Stroke) -> Stroke) {
+        if (number == 0 || stage != Live.Stage.RUNNING) return
+        if (strokes.lastOrNull()?.number != number) {
+            val status = additional?.takeIf { now - it.at < FRESH_MS }?.value
+            strokes += Stroke(now - origin, number, strokeRate = status?.strokeRate?.takeIf { it > 0 }, speed = status?.speed?.takeIf { it > 0 })
+        }
+        strokes[strokes.lastIndex] = change(strokes.last())
+    }
+
+    private fun split(number: Int, change: (Split) -> Split) {
+        // Before the first stroke it belongs to the workout before.
+        if (index >= 0) splits[number] = change(splits[number] ?: Split(number))
+    }
+
+    /** The course of the workout so far. */
+    fun trace() = Trace(heart.toMap(), strokes.toList())
 
     fun tick(now: Long) {
         val last = lastTick
@@ -143,7 +222,7 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
                 keepTime(now)
             }
             Live.Stage.ENDING -> {
-                val complete = end != null && (plan.rounds == 1 || mode != Mode.PM5_LEADS || rounds.last().result != null)
+                val complete = end != null && endMore != null && (plan.rounds == 1 || mode != Mode.PM5_LEADS || rounds.last().result != null)
                 if (complete || now - endingSince >= RESULTS_MS) stage = Live.Stage.DONE
             }
             Live.Stage.DONE -> Unit
@@ -161,7 +240,9 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
 
     private fun enter(next: Int, at: Long) {
         // The app may skip a phase when it finds the PM5 further on.
-        for (i in (index + 1)..next) if (phases[i].work && phases[i].round > rounds.size) rounds += RoundData()
+        for (i in (index + 1)..next) if (phases[i].work && phases[i].round > rounds.size) {
+            rounds += RoundData().also { round -> round.at = at - phases.subList(i, next).sumOf { it.ms ?: 0 } }
+        }
         index = next
         phaseStart = at
         clockBase = null
@@ -174,6 +255,7 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
         if (completed) phase.ms?.let { rounds.last().ms = it }
         // The PM5 may still send the final heart rate of the workout before.
         end = end?.takeIf { now - it.at < RESULTS_MS }
+        endMore = endMore?.takeIf { it.logged == end?.value?.logged }
         // A free row has no planned end, so it cannot be cut short.
         if (!completed && phase.work && phase.ms != null) stoppedIn = phase.round
         endingSince = now
@@ -206,7 +288,10 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
     private fun keepTime(now: Long) {
         if (index < 0 || stage != Live.Stage.RUNNING) return
         rounds.forEachIndexed { i, round -> if (i < phase.round - 1 || !phase.work) round.ms = plan.workS!! * 1000L }
-        if (phase.work) rounds[phase.round - 1].ms = (now - phaseStart).coerceIn(0, phase.ms ?: Long.MAX_VALUE)
+        if (phase.work) rounds[phase.round - 1].let {
+            it.at = phaseStart
+            it.ms = (now - phaseStart).coerceIn(0, phase.ms ?: Long.MAX_VALUE)
+        }
     }
 
     private fun countBeats(from: Long, now: Long) {
@@ -316,8 +401,14 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
     }
 
     private fun followRest(status: AdditionalStatus, now: Long) {
-        if (mode != Mode.PM5_LEADS || stage != Live.Stage.RUNNING || phase.work || status.restTimeMs == 0L) return
-        follow(phase.ms!! - status.restTimeMs, now, anyDistance = false)
+        if (mode != Mode.PM5_LEADS || stage != Live.Stage.RUNNING || phase.work) return
+        val rest = phase.ms!!
+        // Until its first step it shows the whole rest, and so does a status from before.
+        if (status.restTimeMs == 0L || status.restTimeMs >= rest) return
+        // The PM5 counts whole seconds, one to two behind the rest it really gives. So the app's own clock
+        // is the better one, unless it is far off because the start of the rest was seen late.
+        val start = now - (rest - (status.restTimeMs - REST_LAG_MS))
+        if (abs(start - phaseStart) > REST_LAG_MS) phaseStart = start
     }
 
     private fun follow(elapsed: Long, now: Long, anyDistance: Boolean) {
@@ -352,6 +443,8 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
         } else {
             status?.paceMs?.takeIf { it > 0 }
         }
+        val meters = rounds.sumOf { it.result?.times(10) ?: it.measuredDm } / 10
+        shownMeters = if (stage == Live.Stage.RUNNING) maxOf(shownMeters, meters) else meters
         return Live(
             mode = mode,
             stage = stage,
@@ -362,7 +455,7 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
             bpm = bpm(now),
             paceMs = pace,
             strokeRate = status?.strokeRate,
-            meters = rounds.sumOf { it.result?.times(10) ?: it.measuredDm } / 10,
+            meters = shownMeters,
             lost = lost,
         )
     }
@@ -380,13 +473,17 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
             startedAt = startedAt,
             plan = plan,
             rounds = rounds.mapIndexed { i, r ->
-                Round(r.ms, if (mode == Mode.ALONE) null else each[i] ?: open, r.beats.toMap())
+                Round(r.ms, if (mode == Mode.ALONE) null else each[i] ?: open, r.beats.toMap(), r.at - origin)
             },
             beats = beats.toMap(),
             pm5 = mode != Mode.ALONE,
             measured = if (mode == Mode.ALONE) null else total.first,
             gaps = mode != Mode.ALONE && !total.second,
             stoppedIn = if (stage == Live.Stage.RUNNING && phase.work && phase.ms != null) phase.round else stoppedIn,
+            splits = splits.values.toList(),
+            totals = end?.value?.takeIf { stage != Live.Stage.RUNNING }?.let {
+                Totals(it.strokeRate, it.dragFactor, endMore?.kcal, endMore?.watts, endMore?.restMeters, it.recoveryBpm)
+            },
         )
     }
 
@@ -418,6 +515,9 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
         /** The clocks of app and PM5 may differ by this much within an interval. */
         const val SLACK_MS = 1500L
         const val JITTER_MS = 300L
+
+        /** How far the rest time of the PM5 is behind, between 0.8 and 2.1 seconds in real recordings. */
+        const val REST_LAG_MS = 1500L
         const val RESULT_METERS = 6.0
     }
 }

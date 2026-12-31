@@ -135,7 +135,7 @@ private fun Seconds(name: String, value: Int, range: IntRange, onChange: (Int) -
 private enum class Dialog { DEVICES, BACKUP, RESTORE }
 
 @Composable
-fun SettingsScreen(app: WorkoutApp, allowed: Boolean, onAllow: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit) {
+fun SettingsScreen(app: WorkoutApp, allowed: Boolean, onAllow: () -> Unit, onHealth: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit) {
     val settings by app.store.settings.collectAsState()
     val devices by app.devices.state.collectAsState()
     var open by remember { mutableStateOf<Dialog?>(null) }
@@ -177,6 +177,17 @@ fun SettingsScreen(app: WorkoutApp, allowed: Boolean, onAllow: () -> Unit, onBac
         )
         Section("Your data")
         Group(
+            *listOfNotNull<@Composable () -> Unit>(
+                if (app.health.available) ({
+                    val status = when (app.health.state) {
+                        HealthConnect.State.OFF -> "Off. Turn it on to see your rows and heart rate in health apps."
+                        HealthConnect.State.PARTLY -> "On, but not everything is allowed"
+                        HealthConnect.State.ON -> "On. Every row goes there with its full heart rate."
+                        HealthConnect.State.FAILED -> "The last row could not be written. The app tries again when you open it."
+                    }
+                    Link("Health Connect", status, Icons.Heart, onHealth)
+                }) else null,
+            ).toTypedArray(),
             { Link("Save backup", "One file with all workouts and settings", Icons.Save) { open = Dialog.BACKUP } },
             { Link("Restore backup", "Adds to what is on this phone", Icons.Open) { open = Dialog.RESTORE } },
         )

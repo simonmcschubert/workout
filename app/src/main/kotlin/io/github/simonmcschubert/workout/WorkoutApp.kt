@@ -2,11 +2,18 @@ package io.github.simonmcschubert.workout
 
 import android.app.Application
 import android.content.pm.PackageManager
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.simonmcschubert.workout.core.Recording
+import io.github.simonmcschubert.workout.core.Workout
+import io.github.simonmcschubert.workout.core.replay
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The screen in front. A running workout covers all of them. */
 sealed interface Screen {
@@ -30,6 +37,7 @@ class WorkoutApp : Application() {
     val scope = MainScope()
     val recorder by lazy { Recorder(this) }
     val store by lazy { Store(this) }
+    val health by lazy { HealthConnect(this, store) }
     val runner by lazy { Runner(this, scope) }
     val devices: DeviceSource by lazy { createDeviceSource(this, recorder, runner::receive) }
 
@@ -50,10 +58,39 @@ class WorkoutApp : Application() {
         if (!store.guided && !mayUseBluetooth) screen = Screen.Guide()
         scope.launch {
             store.recover()?.let { if (!runner.active) screen = Screen.Summary(it) }
+            addTraces()
+            syncHealth()
+        }
+    }
+
+    /** Reads the course of older workouts, and of one whose app was killed, from their raw data. */
+    private suspend fun addTraces() = withContext(Dispatchers.IO) {
+        for (workout in store.withoutTrace()) {
+            if (recorder.name(workout.startedAt) == null) continue
+            try {
+                val (complete, trace) = replay(workout, Recording.parse(recorder.read(workout.startedAt).decodeToString()))
+                store.save(complete, trace)
+            } catch (e: IOException) {
+                Log.w("Workout", "raw data of ${workout.startedAt}", e)
+            }
+        }
+        recorder.pack()
+    }
+
+    fun syncHealth() {
+        scope.launch(Dispatchers.Default) { health.sync() }
+    }
+
+    /** Everywhere, also its raw data and what Health Connect got. */
+    fun delete(workout: Workout) {
+        scope.launch(Dispatchers.IO) {
+            store.delete(workout)
+            recorder.delete(workout.startedAt)
+            health.delete(workout.startedAt)
         }
     }
 
     fun releaseDevices() {
-        if (visible == 0 && !runner.active) devices.stop()
+        if (visible == 0 && !runner.listening) devices.stop()
     }
 }
