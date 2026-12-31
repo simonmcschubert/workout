@@ -82,24 +82,32 @@ private fun Text(
 }
 
 @Composable
-fun LiveScreen(run: Run, zones: Zones, unit: SpeedUnit, onStop: () -> Unit) {
+fun LiveScreen(run: Run, zones: Zones, unit: SpeedUnit, onStop: () -> Unit, onStartAlone: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().background(Night)) {
         CompositionLocalProvider(LocalScale provides minOf(maxWidth.value / 412, maxHeight.value / 880)) {
             Column(Modifier.fillMaxSize()) {
                 when (run) {
                     is Run.Running -> Running(run.plan, run.live, zones, unit)
                     is Run.Preparing -> Column(Modifier.weight(1f).padding(horizontal = u(20)), Arrangement.Center) {
-                        Text("Setting up ${run.plan.title} on the PM5…", 40, Light)
+                        if (run.waiting) {
+                            Text("Waiting for the PM5…", 46, Light)
+                            Text("${run.plan.title} starts as soon as it is connected.", 26, Dim, Modifier.padding(top = u(10)), FontWeight.Medium)
+                        } else {
+                            Text("Setting up ${run.plan.title} on the PM5…", 40, Light)
+                        }
                     }
                     Run.Idle -> Spacer(Modifier.weight(1f))
                 }
-                val stage = (run as? Run.Running)?.live?.stage ?: Live.Stage.READY
+                val live = (run as? Run.Running)?.live
+                if ((run as? Run.Preparing)?.waiting == true) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = u(20)).height(u(58))) { Tap("Start without PM5", onStartAlone) }
+                }
                 Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(u(20), u(8), u(20), u(8)).height(u(58)), Alignment.Center) {
-                    when (stage) {
+                    when (live?.stage ?: Live.Stage.READY) {
                         // Nothing is lost yet, so one tap is enough.
-                        Live.Stage.READY -> Cancel(onStop)
+                        Live.Stage.READY -> Tap("Cancel", onStop)
                         Live.Stage.RUNNING -> HoldToEnd(onStop)
-                        else -> Text("Saving…", 21, Dim)
+                        else -> if (live?.lost == true) Tap("Finish now", onStop) else Text("Saving…", 21, Dim)
                     }
                 }
             }
@@ -115,6 +123,8 @@ private fun ColumnScope.Running(plan: Plan, live: Live, zones: Zones, unit: Spee
     if (alone) return
     val notice = when {
         live.phase == null && live.mode == Mode.PM5_LEADS && !live.lost -> "Start rowing" to "The time starts with your first stroke."
+        live.lost && live.stage != Live.Stage.RUNNING && live.phase != null ->
+            "PM5 lost" to "Waiting a moment for its final distance. Everything else is saved."
         live.lost -> "PM5 lost" to "Reconnecting. Time and heart rate keep recording."
         live.phase == null && live.mode == Mode.APP_LEADS && plan.workS == null ->
             "Choose Just Row" to "The PM5 did not take the workout. Start Just Row on it, then row."
@@ -216,10 +226,10 @@ private fun Unit(value: String, unit: String) = Row(horizontalArrangement = Arra
 }
 
 @Composable
-private fun Cancel(onStop: () -> Unit) = Box(
-    Modifier.fillMaxSize().clip(RoundedCornerShape(u(16))).background(Raised).clickable(role = Role.Button, onClick = onStop),
+private fun Tap(text: String, onClick: () -> Unit) = Box(
+    Modifier.fillMaxSize().clip(RoundedCornerShape(u(16))).background(Raised).clickable(role = Role.Button, onClick = onClick),
     Alignment.Center,
-) { Text("Cancel", 21, Light, weight = FontWeight.SemiBold) }
+) { Text(text, 21, Light, weight = FontWeight.SemiBold) }
 
 /** One second, so a sweaty hand or a towel does not end the workout. */
 @Composable

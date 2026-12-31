@@ -7,6 +7,7 @@ import io.github.simonmcschubert.workout.core.Entry
 import io.github.simonmcschubert.workout.core.RecordingWriter
 import io.github.simonmcschubert.workout.core.toHex
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
@@ -22,6 +23,7 @@ import java.util.zip.GZIPOutputStream
 class Recorder(context: Context) {
     private val dir = File(context.filesDir, "recordings").apply { mkdirs() }
     private var writer: RecordingWriter? = null
+    private var file: FileOutputStream? = null
     private var openedAt = 0L
 
     /** Two at once would take each other's files for deleted ones. */
@@ -38,7 +40,8 @@ class Recorder(context: Context) {
         current = path(startedAt)
         // Without raw data the workout itself still counts, so a full disk must not stop it.
         writer = try {
-            RecordingWriter(path(startedAt).bufferedWriter())
+            val out = FileOutputStream(path(startedAt)).also { file = it }
+            RecordingWriter(out.bufferedWriter())
         } catch (_: IOException) {
             return
         }
@@ -51,6 +54,18 @@ class Recorder(context: Context) {
         writer?.let { runCatching { it.close() } }
         writer = null
         current = null
+        file = null
+    }
+
+    /** Puts what was written so far onto the storage, where an empty battery can't take it. Takes a moment. */
+    fun sync() {
+        val descriptor = synchronized(this) { file?.fd } ?: return
+        // Outside the lock, so that no packet has to wait.
+        try {
+            descriptor.sync()
+        } catch (_: IOException) {
+            // Closed meanwhile, or the disk is full. The workout itself still counts.
+        }
     }
 
     /** Packs finished recordings, which makes them about seven times smaller. Takes a moment. */
@@ -59,7 +74,14 @@ class Recorder(context: Context) {
             if (synchronized(this) { file == current }) continue
             val part = File(dir, file.name + ".part")
             try {
-                GZIPOutputStream(part.outputStream()).use { out -> file.inputStream().use { it.copyTo(out) } }
+                FileOutputStream(part).use { out ->
+                    GZIPOutputStream(out).use { zip ->
+                        file.inputStream().use { it.copyTo(zip) }
+                        zip.finish()
+                        // Before the original goes, for the case of an empty battery.
+                        out.fd.sync()
+                    }
+                }
                 // The workout may have been deleted meanwhile.
                 if (part.renameTo(packed(file)) && !file.delete()) packed(file).delete()
             } catch (_: IOException) {

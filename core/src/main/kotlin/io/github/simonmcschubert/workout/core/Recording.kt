@@ -43,7 +43,11 @@ object Recording {
     /** Notes of the app that [replay] needs, or needs to tell apart. */
     const val TAKEN = "the PM5 has the workout"
     const val REFUSED = "the PM5 did not take the workout"
+    const val ALONE = "starting without the PM5"
     const val CONNECTED = "connected"
+
+    /** The rower ended the workout. A second time means not to wait for the PM5. */
+    const val STOPPED = "stopped by the rower"
 
     /** Skips lines it cannot read, for example a last line cut off by a crash. */
     fun parse(text: String): List<Entry> = text.lineSequence().mapNotNull(::parseLine).toList()

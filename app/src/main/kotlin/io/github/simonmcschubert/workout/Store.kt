@@ -12,6 +12,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Upsert
+import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.simonmcschubert.workout.core.AppJson
 import io.github.simonmcschubert.workout.core.Backup
 import io.github.simonmcschubert.workout.core.Plan
@@ -128,8 +129,16 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun rows(): Rows
 }
 
+/**
+ * Android's default leaves what was just saved in memory for some seconds. That
+ * survives a crash of the app, but not an empty battery.
+ */
+private object Durable : RoomDatabase.Callback() {
+    override fun onOpen(db: SupportSQLiteDatabase) = db.execSQL("PRAGMA synchronous = FULL")
+}
+
 class Store(context: Context) {
-    private val rows = Room.databaseBuilder(context, AppDatabase::class.java, "workout.db").build().rows()
+    private val rows = Room.databaseBuilder(context, AppDatabase::class.java, "workout.db").addCallback(Durable).build().rows()
     private val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     val workouts: Flow<List<Workout>> = rows.workouts().map { list -> list.map { AppJson.decodeFromString(it.data) } }

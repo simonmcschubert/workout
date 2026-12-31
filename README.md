@@ -14,7 +14,8 @@ on a real PM5.
    once. The app remembers both.
 2. Pick a workout and tap **Start**. The app sets it on the PM5, and the time
    starts with the first stroke.
-3. Row. The screen may be off, and a lost connection comes back by itself.
+3. Row. The screen may be off, and a lost connection comes back by itself. The app
+   saves every two seconds, so an empty battery costs only the last moments.
 4. **Copy log entry**, then **Done**. The menu at the top right corrects the
    distance, saves the raw data or deletes the workout.
 5. Keep the strap on for one more minute, and the summary also shows how far your

@@ -43,7 +43,7 @@ fun StartScreen(app: WorkoutApp, allowed: Boolean, onAllow: () -> Unit) {
         "Workouts",
         action = { IconButton(Icons.Plus, "New workout") { app.screen = Screen.Edit(null) } },
         foot = {
-            BigButton(if (allowed && devices.connected(Kind.PM5)) "Start" else "Start without PM5", Modifier.weight(1f), Icons.Play) {
+            BigButton(if (allowed && devices.expectsPm5) "Start" else "Start without PM5", Modifier.weight(1f), Icons.Play) {
                 app.store.chosenPlan = plan.id
                 app.runner.start(plan)
             }

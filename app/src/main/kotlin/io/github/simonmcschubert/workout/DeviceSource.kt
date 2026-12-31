@@ -28,6 +28,9 @@ data class DevicesState(
 ) {
     fun connected(kind: Kind): Boolean = links[kind] is Link.Connected
 
+    /** Whether the PM5 is there or was a moment ago, so that a workout waits for it. */
+    val expectsPm5: Boolean get() = bluetoothOn && links[Kind.PM5] !is Link.Searching
+
     /** Old values must not look current once the connection is gone. */
     fun with(kind: Kind, link: Link): DevicesState {
         val gone = link !is Link.Connected
