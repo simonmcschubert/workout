@@ -95,9 +95,20 @@ private fun format(ms: Long, format: DateTimeFormatter): String = Instant.ofEpoc
 
 private enum class Open { MENU, DISTANCE, RAW_DATA, DELETE }
 
-/** One workout, right after rowing or opened from the history. */
+/** One workout, right after rowing or opened from the history. [inHealth] when Health Connect has it as it is now. */
 @Composable
-fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, unit: SpeedUnit, onRawData: (() -> Unit)?, onHealth: () -> Unit, fromHistory: Boolean, onClose: () -> Unit) {
+fun SummaryScreen(
+    app: WorkoutApp,
+    workout: Workout,
+    zones: Zones,
+    unit: SpeedUnit,
+    onRawData: (() -> Unit)?,
+    inHealth: Boolean,
+    onHealth: () -> Unit,
+    onSync: () -> Unit,
+    fromHistory: Boolean,
+    onClose: () -> Unit,
+) {
     var open by remember { mutableStateOf<Open?>(null) }
     val entry = workout.logEntry()
     val trace by remember(workout.startedAt) { app.store.trace(workout.startedAt) }.collectAsState(null)
@@ -162,6 +173,17 @@ fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, unit: SpeedUn
             val measured = workout.measured?.let { "The PM5 measured $it m" }
             Action(if (workout.meters == null) "Add distance" else "Correct distance", measured, Icons.Edit) { hide { open = Open.DISTANCE } }
             Divider()
+            if (app.health.available) {
+                val title = "Sync to Health Connect"
+                when {
+                    trace == null -> Action(title, "Not possible: this workout has no recorded heart rate or strokes", Icons.Sync, null)
+                    app.health.busy -> Action(title, "Syncing…", Icons.Sync, null)
+                    app.health.state == HealthConnect.State.OFF -> Action(title, "It is off. Next, Android asks for access.", Icons.Sync) { hide(onHealth) }
+                    inHealth -> Action("Sync again", "Already in Health Connect. This replaces it.", Icons.Sync) { hide(onSync) }
+                    else -> Action(title, null, Icons.Sync) { hide(onSync) }
+                }
+                Divider()
+            }
             if (onRawData != null) {
                 Action("Save raw data", "Everything the PM5 and strap sent, to find errors", Icons.Save) { hide { open = Open.RAW_DATA } }
                 Divider()

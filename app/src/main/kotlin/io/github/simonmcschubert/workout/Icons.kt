@@ -25,6 +25,7 @@ object Icons {
     val Delete = lines("M5 7h14M10 7V4h4v3M7 7l1 13h8l1 -13")
     val Save = lines("M12 4v11M7.5 11l4.5 4.5l4.5 -4.5M5 20h14")
     val Open = lines("M12 16V4.5M7.5 9L12 4.5L16.5 9M5 20h14")
+    val Sync = lines("M4 12a8 8 0 0 1 13.7 -5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1 -13.7 5.6L4 15.5M4 20v-4.5h4.5")
     val Next = lines("M9 5l7 7l-7 7")
     val Bluetooth = lines("M7 7.5l10 9L12 21V3l5 4.5l-10 9")
     val Monitor = lines("M6 4h12a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-9a2 2 0 0 1 2 -2zM8 8.500h8M8 12.500h4M12 17v3M8 20h8")

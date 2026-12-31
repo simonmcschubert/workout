@@ -146,7 +146,7 @@ class MainActivity : ComponentActivity() {
                         }
                         is Screen.Summary -> {
                             val workout = lastKnown(workouts?.find { it.startedAt == screen.startedAt })
-                            if (workout != null) Summary(workout, screen.fromHistory, ::back)
+                            if (workout != null) Summary(workout, workout.startedAt !in notInHealth, screen.fromHistory, ::back)
                         }
                     }
                 }
@@ -238,13 +238,17 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Summary(workout: Workout, fromHistory: Boolean, onClose: () -> Unit) {
+    private fun Summary(workout: Workout, inHealth: Boolean, fromHistory: Boolean, onClose: () -> Unit) {
         val raw = remember(workout.startedAt) { app.recorder.name(workout.startedAt) }
         val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/tab-separated-values")) { to ->
             if (to != null && raw != null) app.scope.launch { say(if (write(to) { app.recorder.read(workout.startedAt) }) "Raw data saved" else "Could not save the file") }
         }
         val settings by app.store.settings.collectAsState()
-        SummaryScreen(app, workout, settings.zones, settings.unit, raw?.let { { save.launch("workout-$it") } }, allowHealth(), fromHistory, onClose)
+        SummaryScreen(
+            app, workout, settings.zones, settings.unit, raw?.let { { save.launch("workout-$it") } }, inHealth, allowHealth(),
+            onSync = { app.scope.launch { say(if (app.syncHealth(workout.startedAt)) "Synced to Health Connect" else "Could not sync to Health Connect") } },
+            fromHistory, onClose,
+        )
     }
 
     @Composable

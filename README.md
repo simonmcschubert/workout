@@ -17,7 +17,8 @@ on a real PM5.
 3. Row. The screen may be off, and a lost connection comes back by itself. The app
    saves every two seconds, so an empty battery costs only the last moments.
 4. **Copy log entry**, then **Done**. The menu at the top right corrects the
-   distance, saves the raw data or deletes the workout.
+   distance, syncs the workout to Health Connect, saves the raw data or deletes the
+   workout.
 5. Keep the strap on for one more minute, and the summary also shows how far your
    heart rate has dropped by then.
 
@@ -50,6 +51,8 @@ then goes there as "Rowing: 4 × 4 min", with its rounds and rests, the full hea
 distance, calories, power and speed, and the device that measured each, also the workouts whose raw data the phone still
 has. Corrected and deleted workouts change there too. The settings show when the
 last workout was synced, and the history marks workouts that are not synced.
+This happens by itself; the menu of a workout syncs it at once, or again. That replaces it
+in Health Connect and never adds a second one.
 The app only writes; it cannot read your health data.
 
 ## Requirements

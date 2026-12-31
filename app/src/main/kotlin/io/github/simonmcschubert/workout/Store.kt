@@ -254,6 +254,9 @@ class Store(context: Context) {
 
     suspend fun synced(startedAt: Long, version: Long) = rows.synced(startedAt, version)
 
+    /** Has this workout written again. */
+    suspend fun writeAgain(startedAt: Long) = rows.changed(startedAt, System.currentTimeMillis())
+
     /** Has every workout written again when Health Connect allows more than the last time. */
     suspend fun healthAccess(allowed: Set<String>) {
         val before = preferences.getStringSet(HEALTH, null).orEmpty()

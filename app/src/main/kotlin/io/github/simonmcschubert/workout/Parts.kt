@@ -266,10 +266,12 @@ fun Item(
     end()
 }
 
-/** One of the things to do in a [Sheet]. */
+/** One of the things to do in a [Sheet]. Without [onClick] it can't be done now, and [details] say why. */
 @Composable
-fun Action(title: String, details: String?, icon: ImageVector, onClick: () -> Unit) =
-    Item(title, Modifier.clickable(role = Role.Button, onClick = onClick), details, icon, side = 0.dp)
+fun Action(title: String, details: String?, icon: ImageVector, onClick: (() -> Unit)?) = Item(
+    title, Modifier.clickable(enabled = onClick != null, role = Role.Button) { onClick?.invoke() }.alpha(if (onClick == null) 0.6f else 1f),
+    details, icon, side = 0.dp,
+)
 
 /** A field for a short text. [hint] shows while it is empty. */
 @Composable

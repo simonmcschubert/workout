@@ -6,6 +6,9 @@
 - **Health Connect through Android itself,** without a library, and only for writing.
   Each workout is one record per type with a fixed id, so writing it again
   replaces it. What fails is written the next time the app opens.
+- **A workout can be synced again by hand,** also when it is already in Health Connect: the
+  app cannot read whether it is still there. It is written as a newer version with the
+  same ids, so it never appears twice.
 - **Only what is missing in Health Connect is marked.** Syncing needs no attention
   while it works, so the history has no check marks. The time of the last sync is in the
   settings.

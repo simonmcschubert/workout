@@ -99,6 +99,12 @@ class WorkoutApp : Application() {
         }
     }
 
+    /** Only this workout, also when it is already there. Returns whether Health Connect took it. */
+    suspend fun syncHealth(startedAt: Long): Boolean = withContext(Dispatchers.Default) {
+        ready.join()
+        health.sync(startedAt)
+    }
+
     /** Everywhere, also its raw data and what Health Connect got. */
     fun delete(workout: Workout) {
         scope.launch(Dispatchers.IO) {
