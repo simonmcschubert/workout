@@ -19,11 +19,15 @@ import io.github.simonmcschubert.workout.core.Plan
 import io.github.simonmcschubert.workout.core.Settings
 import io.github.simonmcschubert.workout.core.Trace
 import io.github.simonmcschubert.workout.core.Workout
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 /** [data] is the workout as JSON, the same as in the backup. */
 @Entity(tableName = "workout")
@@ -145,7 +149,14 @@ class Store(context: Context) {
     private val rows = Room.databaseBuilder(context, AppDatabase::class.java, "workout.db").addCallback(Durable).build().rows()
     private val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-    val workouts: Flow<List<Workout>> = rows.workouts().map { list -> list.map { AppJson.decodeFromString(it.data) } }
+    /** What [workouts] read last, so that it only decodes what has changed. */
+    @Volatile
+    private var known = emptyMap<WorkoutRow, Workout>()
+
+    val workouts: Flow<List<Workout>> = rows.workouts().distinctUntilChanged().map { list ->
+        val before = known
+        list.associateWith { before[it] ?: AppJson.decodeFromString<Workout>(it.data) }.also { known = it }.values.toList()
+    }.flowOn(Dispatchers.Default)
 
     /** The rower's own plans; the built-in ones are part of the app. */
     val plans: Flow<List<Plan>> = rows.plans().map { list -> list.map { AppJson.decodeFromString(it.data) } }
@@ -203,7 +214,8 @@ class Store(context: Context) {
     private fun changeDeleted(change: (Set<String>) -> Set<String>) =
         preferences.edit { putStringSet(DELETED, change(preferences.getStringSet(DELETED, null).orEmpty())) }
 
-    fun trace(startedAt: Long): Flow<Trace?> = rows.trace(startedAt).map { data -> data?.let { AppJson.decodeFromString(it) } }
+    fun trace(startedAt: Long): Flow<Trace?> =
+        rows.trace(startedAt).distinctUntilChanged().map { data -> data?.let { AppJson.decodeFromString<Trace>(it) } }.flowOn(Dispatchers.Default)
 
     /** Finished workouts from before their course was kept, or whose app was killed. */
     suspend fun withoutTrace(): List<Workout> = rows.withoutTrace().map { AppJson.decodeFromString(it.data) }
@@ -265,27 +277,32 @@ class Store(context: Context) {
     }.lastOrNull()
 
     /** The traces one by one, because together they may not fit into one answer of the database. */
-    suspend fun backup() = Backup(
-        Backup.VERSION, workouts.first(), plans.first(), settings.value,
-        rows.traces().mapNotNull { id -> rows.traceRow(id)?.let { id to AppJson.decodeFromString<Trace>(it.data) } }.toMap(),
-    )
+    suspend fun backup() = withContext(Dispatchers.Default) {
+        Backup(
+            Backup.VERSION, workouts.first(), plans.first(), settings.value,
+            rows.traces().mapNotNull { id -> rows.traceRow(id)?.let { id to AppJson.decodeFromString<Trace>(it.data) } }.toMap(),
+        )
+    }
 
     /** Adds what the backup holds. Workouts that are only on the phone stay. */
     suspend fun restore(backup: Backup) {
-        val ids = backup.workouts.map { it.startedAt }.toSet()
-        ids.forEach(::forget)
-        rows.putAll(
-            backup.workouts.map { row(it, true) }, backup.plans.map(::row),
-            backup.traces.filterKeys { it in ids }.map { (startedAt, trace) ->
-                // An older backup does not say who measured the heart rate, and has no raw data that does.
-                row(startedAt, trace.copy(heartFrom = trace.heartFrom ?: rows.traceRow(startedAt)?.let { AppJson.decodeFromString<Trace>(it.data).heartFrom }))
-            },
-        ) { restored, here ->
-            // A backup from an older version lacks details that the phone may have.
-            AppJson.encodeToString(AppJson.decodeFromString<Workout>(restored).withDetailsOf(AppJson.decodeFromString(here)))
+        withContext(Dispatchers.Default) {
+            val ids = backup.workouts.map { it.startedAt }.toSet()
+            ids.forEach(::forget)
+            rows.putAll(
+                backup.workouts.map { row(it, true) }, backup.plans.map(::row),
+                backup.traces.filterKeys { it in ids }.map { (startedAt, trace) ->
+                    // An older backup does not say who measured the heart rate, and has no raw data that does.
+                    row(startedAt, trace.copy(heartFrom = trace.heartFrom ?: rows.traceRow(startedAt)?.let { AppJson.decodeFromString<Trace>(it.data).heartFrom }))
+                },
+            ) { restored, here ->
+                // A backup from an older version lacks details that the phone may have.
+                AppJson.encodeToString(AppJson.decodeFromString<Workout>(restored).withDetailsOf(AppJson.decodeFromString(here)))
+            }
+            rows.allChanged(System.currentTimeMillis())
+            heartFromAdded = false
         }
-        rows.allChanged(System.currentTimeMillis())
-        heartFromAdded = false
+        // Where the screens change them too, so that both can't mix.
         change(backup.settings)
     }
 

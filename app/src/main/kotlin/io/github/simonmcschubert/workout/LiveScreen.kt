@@ -166,9 +166,7 @@ private fun Top(plan: Plan, live: Live, modifier: Modifier) {
             Text(right, 26, if (rest) Color(0xFF3E4A4D) else Dim, weight = FontWeight.SemiBold)
         }
         Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
-            // Time left counts to zero, so it shows the second that has begun; time rowed shows full ones.
-            val down = phase == null || phase.ms != null
-            Num(clock(if (down) (live.clockMs + 999) / 1000 else live.clockMs / 1000), u(172), color = ink)
+            Num(clock(live.clockS), u(172), color = ink)
         }
     }
 }

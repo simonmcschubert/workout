@@ -101,9 +101,9 @@ class MainActivity : ComponentActivity() {
             val keepOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
             if (live) window.addFlags(keepOn) else window.clearFlags(keepOn)
         }
-        // Null until the database has answered.
-        val workouts by produceState<List<Workout>?>(null) { app.store.workouts.collect { value = it } }
-        val notInHealth by app.store.notInHealth.collectAsState(emptySet())
+        // Null until the database has answered. Not while rowing: every save would read the whole history again.
+        val workouts by produceState<List<Workout>?>(null, live) { if (!live) app.store.workouts.collect { value = it } }
+        val notInHealth by produceState(emptySet<Long>(), live) { if (!live) app.store.notInHealth.collect { value = it } }
         val history = rememberLazyListState()
         var changed by remember { mutableStateOf(false) }
         var leaving by remember { mutableStateOf<Screen?>(null) }
@@ -288,7 +288,7 @@ class MainActivity : ComponentActivity() {
                 null
             }
         } ?: return "Could not read the file"
-        val backup = Backup.decode(text) ?: return "This file is not a backup of this app"
+        val backup = withContext(Dispatchers.Default) { Backup.decode(text) } ?: return "This file is not a backup of this app"
         app.store.restore(backup)
         app.addTraces()
         app.syncHealth()
