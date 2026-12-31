@@ -80,8 +80,8 @@ class HealthConnect(private val context: Context, private val store: Store) {
         for (startedAt in store.unsynced()) {
             // Read before writing: a change made meanwhile is written the next time.
             val (workout, trace, version) = store.forHealth(startedAt) ?: continue
-            val records = records(workout, trace, version).filter { it.javaClass in types }
             attempt {
+                val records = records(workout, trace, version).filter { it.javaClass in types }
                 // A restored workout may have less than before.
                 delete(manager, startedAt, types - records.map { it.javaClass }.toSet())
                 if (records.isNotEmpty()) await<InsertRecordsResponse> { manager.insertRecords(records, executor, it) }
@@ -104,6 +104,9 @@ class HealthConnect(private val context: Context, private val store: Store) {
     } catch (e: HealthConnectException) {
         failed(e)
     } catch (e: SecurityException) {
+        failed(e)
+    } catch (e: IllegalArgumentException) {
+        // Android refuses some values, such as times ahead of the phone's clock.
         failed(e)
     }
 
