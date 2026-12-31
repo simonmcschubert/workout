@@ -150,7 +150,7 @@ fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, onRawData: ((
         }
         Open.DISTANCE -> DistanceSheet(workout.meters, close) { meters ->
             app.scope.launch {
-                app.store.save(workout.copy(corrected = meters.takeIf { it != workout.measured }))
+                app.store.correct(workout.startedAt, meters.takeIf { it != workout.measured })
                 app.syncHealth()
             }
         }

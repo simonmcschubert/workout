@@ -15,6 +15,8 @@ fun replay(workout: Workout, recording: List<Entry>): Pair<Workout, Trace> {
 
     var now = 0L
     for (entry in entries) {
+        // While the app sets the workout, the PM5 may still report the one before.
+        if (ready != null && entry.atMs < ready.atMs && (entry as? Entry.Packet)?.source != "strap") continue
         while (now + TICK_MS <= entry.atMs) {
             now += TICK_MS
             session.tick(now)
@@ -32,11 +34,7 @@ fun replay(workout: Workout, recording: List<Entry>): Pair<Workout, Trace> {
     }
     session.stop(now)
     val found = session.workout() ?: return workout to session.trace()
-    return workout.copy(
-        rounds = workout.rounds.mapIndexed { i, round -> round.copy(at = round.at ?: found.rounds.getOrNull(i)?.at) },
-        splits = workout.splits.ifEmpty { found.splits },
-        totals = workout.totals ?: found.totals,
-    ) to session.trace()
+    return workout.withDetailsOf(found) to session.trace()
 }
 
 private val Entry.Note.breaksOff get() = text.startsWith("disconnected") || text.startsWith("no answer")

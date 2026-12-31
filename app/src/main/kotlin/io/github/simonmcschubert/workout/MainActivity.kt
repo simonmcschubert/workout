@@ -281,6 +281,7 @@ class MainActivity : ComponentActivity() {
         } ?: return "Could not read the file"
         val backup = Backup.decode(text) ?: return "This file is not a backup of this app"
         app.store.restore(backup)
+        app.addTraces()
         app.syncHealth()
         return "Restored ${backup.workouts.size} workouts"
     }

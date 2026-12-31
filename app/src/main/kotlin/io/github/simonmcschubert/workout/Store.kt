@@ -107,6 +107,14 @@ interface Rows {
         putTraces(listOf(trace))
     }
 
+    /** Changes the workout as it is now, and does nothing when it was deleted. */
+    @Transaction
+    suspend fun change(startedAt: Long, trace: TraceRow?, now: Long, change: (String) -> String) {
+        val row = workout(startedAt) ?: return
+        put(listOf(row.copy(data = change(row.data))))
+        if (trace != null) putTraces(listOf(trace)) else changed(startedAt, now)
+    }
+
     @Transaction
     suspend fun deleteAll(startedAt: Long) {
         delete(startedAt)
@@ -148,21 +156,38 @@ class Store(context: Context) {
         get() = preferences.getBoolean(GUIDED, false)
         set(seen) = preferences.edit { putBoolean(GUIDED, seen) }
 
-    suspend fun save(workout: Workout, finished: Boolean = true) {
-        rows.put(listOf(row(workout, finished)))
-        rows.changed(workout.startedAt, System.currentTimeMillis())
-    }
+    suspend fun save(workout: Workout, finished: Boolean) = rows.put(listOf(row(workout, finished)))
 
     /** A finished workout with its course. */
     suspend fun save(workout: Workout, trace: Trace) = rows.put(row(workout, true), row(workout.startedAt, trace))
 
-    /** Adds what arrived after the end, unless the workout was deleted meanwhile. A corrected distance stays. */
-    suspend fun complete(workout: Workout, trace: Trace) {
-        val saved = rows.workout(workout.startedAt) ?: return
-        save(AppJson.decodeFromString<Workout>(saved.data).copy(totals = workout.totals), trace)
+    suspend fun correct(startedAt: Long, meters: Int?) = change(startedAt) { it.copy(corrected = meters) }
+
+    /** Adds what arrived after the end. A corrected distance stays, and so does a deletion. */
+    suspend fun complete(workout: Workout, trace: Trace) = change(workout.startedAt, trace) { it.copy(totals = workout.totals) }
+
+    /** Adds what [replay][io.github.simonmcschubert.workout.core.replay] found. */
+    suspend fun enrich(found: Workout, trace: Trace) = change(found.startedAt, trace) { it.withDetailsOf(found) }
+
+    private suspend fun change(startedAt: Long, trace: Trace? = null, change: (Workout) -> Workout) =
+        rows.change(startedAt, trace?.let { row(startedAt, it) }, System.currentTimeMillis()) {
+            AppJson.encodeToString(change(AppJson.decodeFromString<Workout>(it)))
+        }
+
+    /** Health Connect still has to delete it, which may have to wait. */
+    suspend fun delete(workout: Workout) {
+        rows.deleteAll(workout.startedAt)
+        changeDeleted { it + workout.startedAt.toString() }
     }
 
-    suspend fun delete(workout: Workout) = rows.deleteAll(workout.startedAt)
+    /** Deleted workouts that Health Connect may still have. */
+    fun deleted(): List<Long> = preferences.getStringSet(DELETED, null).orEmpty().map { it.toLong() }
+
+    fun forget(startedAt: Long) = changeDeleted { it - startedAt.toString() }
+
+    @Synchronized
+    private fun changeDeleted(change: (Set<String>) -> Set<String>) =
+        preferences.edit { putStringSet(DELETED, change(preferences.getStringSet(DELETED, null).orEmpty())) }
 
     fun trace(startedAt: Long): Flow<Trace?> = rows.trace(startedAt).map { data -> data?.let { AppJson.decodeFromString(it) } }
 
@@ -198,7 +223,7 @@ class Store(context: Context) {
      */
     suspend fun recover(): Long? = rows.unfinished().map { row ->
         val workout = AppJson.decodeFromString<Workout>(row.data)
-        save(workout.copy(gaps = workout.pm5))
+        save(workout.copy(gaps = workout.pm5), finished = true)
         workout.startedAt
     }.lastOrNull()
 
@@ -211,11 +236,16 @@ class Store(context: Context) {
     /** Adds what the backup holds. Workouts that are only on the phone stay. */
     suspend fun restore(backup: Backup) {
         val ids = backup.workouts.map { it.startedAt }.toSet()
+        // A backup from an older version lacks details that the phone may have.
+        val workouts = backup.workouts.map { restored ->
+            val here = rows.workout(restored.startedAt)?.let { AppJson.decodeFromString<Workout>(it.data) }
+            if (here == null || restored.startedAt in backup.traces) restored else restored.withDetailsOf(here)
+        }
+        ids.forEach(::forget)
         rows.putAll(
-            backup.workouts.map { row(it, true) }, backup.plans.map(::row),
+            workouts.map { row(it, true) }, backup.plans.map(::row),
             backup.traces.filterKeys { it in ids }.map { (startedAt, trace) -> row(startedAt, trace) },
         )
-        // Workouts of an old backup without their course may replace corrected ones that have it.
         rows.allChanged(System.currentTimeMillis())
         change(backup.settings)
     }
@@ -232,5 +262,6 @@ class Store(context: Context) {
         const val CHOSEN = "plan"
         const val GUIDED = "guided"
         const val HEALTH = "health"
+        const val DELETED = "deleted"
     }
 }

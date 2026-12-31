@@ -44,6 +44,9 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
 
     private val cues by lazy { Cues(app) }
     private var session: Session? = null
+
+    /** Heart rate from before the PM5 has the plan. */
+    private val early = mutableListOf<Pair<Signal.Strap, Long>>()
     private var job: Job? = null
     private var after: Job? = null
 
@@ -59,8 +62,10 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
             before?.cancelAndJoin()
             val startedAt = System.currentTimeMillis()
             val origin = SystemClock.elapsedRealtime()
+            early.clear()
             app.recorder.start(startedAt)
             val session = Session(plan, prepare(plan), startedAt, SystemClock.elapsedRealtime(), origin)
+            early.forEach { (signal, at) -> session.receive(signal, at) }
             this@Runner.session = session
             loop(plan, session)
             end(session)
@@ -92,10 +97,12 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
 
     private suspend fun end(session: Session?) {
         val workout = session?.workout()
-        if (workout != null) withContext(Dispatchers.IO) { app.store.save(workout, session.trace()) }
+        // Taken here on the main thread, because the heart rate goes on.
+        val trace = session?.trace()
+        if (workout != null && trace != null) withContext(Dispatchers.IO) { app.store.save(workout, trace) }
         app.screen = if (workout != null) Screen.Summary(workout.startedAt) else Screen.Start
         if (workout != null) {
-            after = scope.launch { listen(session, workout.startedAt) }
+            after = scope.launch { listen(session) }
             app.syncHealth()
             WorkoutService.update(app)
         }
@@ -103,14 +110,15 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
         if (workout == null) release()
     }
 
-    private suspend fun listen(session: Session, startedAt: Long) {
+    private suspend fun listen(session: Session) {
         try {
             delay(AFTER_MS)
         } finally {
             // Also when the next workout cuts it short.
             withContext(NonCancellable) {
                 val workout = session.workout()
-                if (workout != null && workout.startedAt == startedAt) withContext(Dispatchers.IO) { app.store.complete(workout, session.trace()) }
+                val trace = session.trace()
+                if (workout != null) withContext(Dispatchers.IO) { app.store.complete(workout, trace) }
                 after = null
                 if (!active) release()
                 app.syncHealth()
@@ -144,7 +152,10 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
     /** Called from any thread. */
     fun receive(signal: Signal) {
         val now = SystemClock.elapsedRealtime()
-        scope.launch { session?.receive(signal, now) }
+        scope.launch {
+            val session = session
+            if (session != null) session.receive(signal, now) else if (active && signal is Signal.Strap) early += signal to now
+        }
     }
 
     private companion object {

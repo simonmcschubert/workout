@@ -133,13 +133,20 @@ data class Workout(
     val splits: List<Split> = emptyList(),
     val totals: Totals? = null,
 ) {
-    /** From the first stroke to the end, in ms since [startedAt]. */
+    /** From the first stroke to the end of the last round, in ms since [startedAt]. */
     val beginMs: Long? get() = rounds.firstOrNull()?.at
     val endMs: Long? get() = rounds.lastOrNull()?.let { last -> last.at?.let { it + last.ms } }
 
     val meters: Int? get() = corrected ?: measured
     val workMs: Long get() = rounds.sumOf { it.ms }
     val paceMs: Long? get() = meters?.takeIf { it > 0 }?.let { workMs * 500 / it }
+
+    /** Fills in from [other], the same workout, what was not kept at first. */
+    fun withDetailsOf(other: Workout) = copy(
+        rounds = rounds.mapIndexed { i, round -> round.copy(at = round.at ?: other.rounds.getOrNull(i)?.at) },
+        splits = splits.ifEmpty { other.splits },
+        totals = totals ?: other.totals,
+    )
 
     /** The entry for the workout log, in the syntax its checker expects. */
     fun logEntry(): String {

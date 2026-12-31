@@ -147,7 +147,10 @@ class SessionTest {
     fun `a recording gives the same workout again`() {
         for (stop in listOf(false, true)) {
             val sim = Sim(v4)
-            val recording = mutableListOf<Entry>(Entry.Note(-5, "app", Recording.REFUSED), Entry.Note(1000, "app", Recording.TAKEN))
+            // During the setup the PM5 still reports the workout before.
+            val before = FakePm5().also { pm5 -> Csafe.program(v4).forEach(pm5::receive) }
+            val old = List(400) { before.advance(250) }.last().map { (id, bytes) -> Entry.Packet(500, "pm5", "%04x".format(id), bytes.toHex()) }
+            val recording = mutableListOf(Entry.Note(-5, "app", Recording.REFUSED), *old.toTypedArray(), Entry.Note(1000, "app", Recording.TAKEN))
             sim.recording = recording
             if (stop) {
                 sim.run(3000 + 240_000 + 180_000 + 120_000)
@@ -156,8 +159,8 @@ class SessionTest {
                 sim.deliver(sim.pm5.receive(Csafe.TERMINATE).second)
             }
             val workout = sim.finish()
-            val old = workout.copy(rounds = workout.rounds.map { it.copy(at = null) }, splits = emptyList(), totals = null, corrected = 5)
-            val (again, trace) = replay(old, recording)
+            val bare = workout.copy(rounds = workout.rounds.map { it.copy(at = null) }, splits = emptyList(), totals = null, corrected = 5)
+            val (again, trace) = replay(bare, recording)
             assertEquals(workout.splits, again.splits)
             assertEquals(workout.totals, again.totals)
             assertEquals(5, again.corrected)

@@ -57,7 +57,8 @@ class Recorder(context: Context) {
             val part = File(dir, file.name + ".part")
             try {
                 GZIPOutputStream(part.outputStream()).use { out -> file.inputStream().use { it.copyTo(out) } }
-                if (part.renameTo(packed(file))) file.delete()
+                // The workout may have been deleted meanwhile.
+                if (part.renameTo(packed(file)) && !file.delete()) packed(file).delete()
             } catch (_: IOException) {
                 part.delete()
             }

@@ -59,7 +59,7 @@ class HealthConnect(private val context: Context, private val store: Store) {
 
     private fun allowed(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
-    /** Writes every workout that is new or changed. What fails is tried again the next time. */
+    /** Writes every workout that is new or changed, and removes deleted ones. What fails is tried again the next time. */
     suspend fun sync() = one.withLock {
         val manager = manager ?: return@withLock
         val allowed = PERMISSIONS.values.toSet().filter(::allowed)
@@ -67,32 +67,36 @@ class HealthConnect(private val context: Context, private val store: Store) {
         store.healthAccess(allowed.toSet())
         state = if (allowed.isEmpty()) State.OFF else if (allowed.size < PERMISSIONS.size) State.PARTLY else State.ON
         if (allowed.isEmpty()) return@withLock
+        val types = PERMISSIONS.filterValues(::allowed).keys
+        for (startedAt in store.deleted()) attempt {
+            delete(manager, startedAt, types)
+            // Types without access may still be there.
+            if (types.size == PERMISSIONS.size) store.forget(startedAt)
+        }
         for (startedAt in store.unsynced()) {
             // Read before writing: a change made meanwhile is written the next time.
             val (workout, trace, version) = store.forHealth(startedAt) ?: continue
-            val records = records(workout, trace, version).filter { allowed(PERMISSIONS.getValue(it.javaClass)) }
-            try {
+            val records = records(workout, trace, version).filter { it.javaClass in types }
+            attempt {
+                // A restored workout may have less than before.
+                delete(manager, startedAt, types - records.map { it.javaClass }.toSet())
                 if (records.isNotEmpty()) await<InsertRecordsResponse> { manager.insertRecords(records, executor, it) }
                 store.synced(startedAt, version)
-            } catch (e: HealthConnectException) {
-                failed(e)
-            } catch (e: SecurityException) {
-                failed(e)
             }
         }
     }
 
-    suspend fun delete(startedAt: Long) = one.withLock {
-        val manager = manager ?: return@withLock
-        val ids = PERMISSIONS.filterValues(::allowed).keys.map { RecordIdFilter.fromClientRecordId(it, id(startedAt, it)) }
-        if (ids.isEmpty()) return@withLock
-        try {
-            await<Void?> { manager.deleteRecords(ids, executor, it) }
-        } catch (e: HealthConnectException) {
-            failed(e)
-        } catch (e: SecurityException) {
-            failed(e)
-        }
+    private suspend fun delete(manager: HealthConnectManager, startedAt: Long, types: Set<Class<out Record>>) {
+        val ids = types.map { RecordIdFilter.fromClientRecordId(it, id(startedAt, it)) }
+        if (ids.isNotEmpty()) await<Void?> { manager.deleteRecords(ids, executor, it) }
+    }
+
+    private suspend fun attempt(action: suspend () -> Unit) = try {
+        action()
+    } catch (e: HealthConnectException) {
+        failed(e)
+    } catch (e: SecurityException) {
+        failed(e)
     }
 
     private fun failed(e: Exception) {

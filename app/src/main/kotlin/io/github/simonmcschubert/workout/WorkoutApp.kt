@@ -64,12 +64,12 @@ class WorkoutApp : Application() {
     }
 
     /** Reads the course of older workouts, and of one whose app was killed, from their raw data. */
-    private suspend fun addTraces() = withContext(Dispatchers.IO) {
+    suspend fun addTraces() = withContext(Dispatchers.IO) {
         for (workout in store.withoutTrace()) {
             if (recorder.name(workout.startedAt) == null) continue
             try {
-                val (complete, trace) = replay(workout, Recording.parse(recorder.read(workout.startedAt).decodeToString()))
-                store.save(complete, trace)
+                val (found, trace) = replay(workout, Recording.parse(recorder.read(workout.startedAt).decodeToString()))
+                store.enrich(found, trace)
             } catch (e: IOException) {
                 Log.w("Workout", "raw data of ${workout.startedAt}", e)
             }
@@ -86,7 +86,7 @@ class WorkoutApp : Application() {
         scope.launch(Dispatchers.IO) {
             store.delete(workout)
             recorder.delete(workout.startedAt)
-            health.delete(workout.startedAt)
+            syncHealth()
         }
     }
 
