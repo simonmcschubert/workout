@@ -178,7 +178,7 @@ fun SummaryScreen(
                 when {
                     trace == null -> Action(title, "Not possible: this workout has no recorded heart rate or strokes", Icons.Sync, null)
                     app.health.busy -> Action(title, "Syncing…", Icons.Sync, null)
-                    app.health.state == HealthConnect.State.OFF -> Action(title, "It is off. Next, Android asks for access.", Icons.Sync) { hide(onHealth) }
+                    app.health.state == HealthConnect.State.OFF -> Action(title, "It is off. Next, Android asks for access.", Icons.Sync) { hide(onSync) }
                     inHealth -> Action("Sync again", "Already in Health Connect. This replaces it.", Icons.Sync) { hide(onSync) }
                     else -> Action(title, null, Icons.Sync) { hide(onSync) }
                 }

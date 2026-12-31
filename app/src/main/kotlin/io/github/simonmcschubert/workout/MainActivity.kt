@@ -248,8 +248,11 @@ class MainActivity : ComponentActivity() {
         val sync: () -> Unit = {
             app.scope.launch { say(if (app.syncHealth(workout.startedAt)) "Synced to Health Connect" else "Could not sync to Health Connect") }
         }
+        val allowSync = allowHealth(sync)
         SummaryScreen(
-            app, workout, settings.zones, settings.unit, raw?.let { { save.launch("workout-$it") } }, inHealth, allowHealth(sync), sync, fromHistory, onClose,
+            app, workout, settings.zones, settings.unit, raw?.let { { save.launch("workout-$it") } }, inHealth, allowHealth(),
+            onSync = { if (app.health.state == HealthConnect.State.OFF) allowSync() else sync() },
+            fromHistory, onClose,
         )
     }
 
