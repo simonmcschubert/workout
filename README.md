@@ -43,7 +43,8 @@ on a real PM5.
 Turn it on in Settings > Health Connect, or in the summary after a row. Each workout
 then goes there as "Rowing: 4 × 4 min", with its rounds and rests, the full heart rate,
 distance, calories, power and speed, also the workouts whose raw data the phone still
-has. Corrected and deleted workouts change there too.
+has. Corrected and deleted workouts change there too. The settings show when the
+last workout was synced, and the history marks workouts that are not synced.
 The app only writes; it cannot read your health data.
 
 ## Requirements

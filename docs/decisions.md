@@ -6,6 +6,9 @@
 - **Health Connect through Android itself,** without a library, and only for writing.
   Each workout is one record per type with a fixed id, so writing it again
   replaces it. What fails is written the next time the app opens.
+- **Only what is missing in Health Connect is marked.** Syncing needs no attention
+  while it works, so the history has no check marks. The time of the last sync is in the
+  settings.
 - **Health Connect gets the PM5's numbers:** distance, calories, power and speed
   without the rests. The heart rate is complete.
 - **Health apps show the title of a workout, not its type,** so the title begins with

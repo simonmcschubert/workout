@@ -65,6 +65,10 @@ interface Rows {
     @Query("SELECT startedAt FROM trace WHERE changedAt > syncedAt ORDER BY startedAt")
     suspend fun unsynced(): List<Long>
 
+    /** Finished workouts that Health Connect does not have as they are now, also those without a course, which never go there. */
+    @Query("SELECT startedAt FROM workout WHERE finished AND startedAt NOT IN (SELECT startedAt FROM trace WHERE syncedAt >= changedAt)")
+    fun notInHealth(): Flow<List<Long>>
+
     @Query("UPDATE trace SET syncedAt = :version WHERE startedAt = :startedAt")
     suspend fun synced(startedAt: Long, version: Long)
 
@@ -206,6 +210,14 @@ class Store(context: Context) {
 
     suspend fun unsynced(): List<Long> = rows.unsynced()
 
+    /** By the time they began. */
+    val notInHealth: Flow<Set<Long>> = rows.notInHealth().map { it.toSet() }
+
+    /** When Health Connect last took a workout, in ms since 1970. */
+    var healthSyncedAt: Long?
+        get() = preferences.getLong(HEALTH_SYNCED, 0).takeIf { it > 0 }
+        set(at) = preferences.edit { putLong(HEALTH_SYNCED, at ?: 0) }
+
     /** The workout, its course and the version of both. */
     suspend fun forHealth(startedAt: Long): Triple<Workout, Trace, Long>? {
         val trace = rows.traceRow(startedAt) ?: return null
@@ -272,6 +284,7 @@ class Store(context: Context) {
 
         /** A new name has every workout written once more, as when what the app writes has changed. */
         const val HEALTH = "health2"
+        const val HEALTH_SYNCED = "healthSynced"
         const val DELETED = "deleted"
     }
 }

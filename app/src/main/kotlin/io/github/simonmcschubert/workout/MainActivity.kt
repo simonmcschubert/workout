@@ -103,6 +103,7 @@ class MainActivity : ComponentActivity() {
         }
         // Null until the database has answered.
         val workouts by produceState<List<Workout>?>(null) { app.store.workouts.collect { value = it } }
+        val notInHealth by app.store.notInHealth.collectAsState(emptySet())
         val history = rememberLazyListState()
         var changed by remember { mutableStateOf(false) }
         var leaving by remember { mutableStateOf<Screen?>(null) }
@@ -130,7 +131,8 @@ class MainActivity : ComponentActivity() {
                         )
                         Screen.Start -> StartScreen(app, allowed, allow())
                         Screen.History -> HistoryScreen(
-                            workouts, settings.unit, history, { app.screen = Screen.Summary(it.startedAt, fromHistory = true) }, { app.screen = Screen.Start },
+                            workouts, if (app.health.state == HealthConnect.State.OFF) emptySet() else notInHealth, settings.unit, history,
+                            { app.screen = Screen.Summary(it.startedAt, fromHistory = true) }, { app.screen = Screen.Start },
                         )
                         Screen.Settings -> Settings()
                         Screen.Zones -> ZonesScreen(app, ::back)
