@@ -84,9 +84,9 @@ class HealthConnect(private val context: Context, private val store: Store) {
                 val records = records(workout, trace, version).filter { it.javaClass in types }
                 // A restored workout may have less than before.
                 delete(manager, startedAt, types - records.map { it.javaClass }.toSet())
-                if (records.isNotEmpty()) await<InsertRecordsResponse> { manager.insertRecords(records, executor, it) }
-                store.synced(startedAt, version)
                 if (records.isNotEmpty()) {
+                    await<InsertRecordsResponse> { manager.insertRecords(records, executor, it) }
+                    store.synced(startedAt, version)
                     syncedAt = System.currentTimeMillis()
                     store.healthSyncedAt = syncedAt
                 }
