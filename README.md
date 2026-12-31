@@ -11,7 +11,7 @@ on a real PM5.
 ## Use
 
 1. The first steps ask for Bluetooth and connect the PM5 and the heart rate strap
-   once. The app remembers both.
+   once. The app remembers them.
 2. Pick a workout and tap **Start**. The app sets it on the PM5, and the time
    starts with the first stroke.
 3. Row. The screen may be off, and a lost connection comes back by itself. The app
@@ -27,6 +27,10 @@ on a real PM5.
   in at the end. **Start** asks to connect one first and has "Row without PM5" below.
 - **Before the first stroke,** Cancel goes back.
 - **To stop early,** hold "Hold to end" for a second, or press Menu on the PM5.
+- **Several devices:** Settings > Devices lists every PM5 and strap you have connected.
+  The menu next to each renames it, makes it the favorite of its kind or forgets it.
+  If several are nearby, the favorite connects, otherwise the one used last. A favorite
+  that shows up later takes over, but never during a workout.
 - **Settings:** heart rate zones, watts or pace per 500 m, sound, devices, Health
   Connect, backup and restore in one file.
 

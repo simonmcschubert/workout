@@ -2,6 +2,7 @@ package io.github.simonmcschubert.workout
 
 import android.os.SystemClock
 import io.github.simonmcschubert.workout.core.Csafe
+import io.github.simonmcschubert.workout.core.Kind
 import io.github.simonmcschubert.workout.core.Live
 import io.github.simonmcschubert.workout.core.Mode
 import io.github.simonmcschubert.workout.core.Plan
@@ -61,6 +62,7 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
 
     fun start(plan: Plan) {
         if (active) return
+        app.devices.hold(true)
         _run.value = Run.Preparing(plan)
         val before = after
         after = null

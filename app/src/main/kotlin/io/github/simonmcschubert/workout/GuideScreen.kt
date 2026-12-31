@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.simonmcschubert.workout.core.Kind
 import io.github.simonmcschubert.workout.core.Plan
 
 /** The first steps: allow Bluetooth, connect both devices once. Every step can be skipped. */
@@ -88,6 +89,7 @@ private const val STEPS = 4
 @Composable
 private fun ColumnScope.Device(app: WorkoutApp, devices: DevicesState, kind: Kind, title: String, text: String, skip: String, onNext: () -> Unit) {
     val on = devices.connected(kind)
+    KeepSearching(app)
     Step(
         if (kind == Kind.PM5) Icons.Monitor else Icons.Heart, title, text,
         if (on) "Next" else null, onNext, if (on) null else skip, onNext,

@@ -44,7 +44,6 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -191,10 +190,6 @@ fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, unit: SpeedUn
         null -> {}
     }
 }
-
-@Composable
-private fun Action(title: String, details: String?, icon: ImageVector, onClick: () -> Unit) =
-    Item(title, Modifier.clickable(role = Role.Button, onClick = onClick), details, icon, side = 0.dp)
 
 @Composable
 private fun DistanceSheet(meters: Int?, onClose: () -> Unit, onSave: (Int) -> Unit) =
