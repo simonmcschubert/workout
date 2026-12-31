@@ -169,11 +169,12 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
             is Signal.IntervalMore -> signal.result.let { more ->
                 split(more.number) { it.copy(strokeRate = more.strokeRate, kcal = more.kcal, watts = more.watts, dragFactor = more.dragFactor) }
             }
-            is Signal.End -> if (!isOther(signal.summary.logged)) {
+            is Signal.End -> if (!isOther(signal.summary)) {
+                if (signal.summary.logged != end?.value?.logged) endMore = null
                 end = Timed(signal.summary, now)
                 endHeard = heard(now)
             }
-            is Signal.EndMore -> if (!isOther(signal.summary.logged)) endMore = signal.summary
+            is Signal.EndMore -> if (signal.summary.logged == end?.value?.logged) endMore = signal.summary
             is Signal.Monitor -> if (mode != Mode.ALONE) {
                 connected = signal.connected
                 connectedAt = now
@@ -181,9 +182,16 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
         }
     }
 
-    /** Whether a summary is of the workout before, whose last heart rate may come after this one has its own. */
-    private fun isOther(logged: Long): Boolean =
-        stage == Live.Stage.ENDING && end.let { it != null && it.at >= endingSince && it.value.logged != logged }
+    /**
+     * Whether a summary is of the workout before, whose last heart rate may come around the end of this one.
+     * Nothing in it tells, so the distance closer to the measured one decides.
+     */
+    private fun isOther(summary: EndSummary): Boolean {
+        val mine = end?.value
+        if (stage != Live.Stage.ENDING || mine == null || mine.logged == summary.logged) return false
+        val measured = measuredDm()
+        return abs(summary.distanceDm - measured) >= abs(mine.distanceDm - measured)
+    }
 
     /** What still arrives once the workout is over: heart rate, and the PM5's summary with the one after a minute. */
     private fun afterwards(signal: Signal, now: Long) {
@@ -497,7 +505,7 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
         } else {
             status?.paceMs?.takeIf { it > 0 }
         }
-        val meters = rounds.sumOf { it.result?.times(10) ?: it.measuredDm } / 10
+        val meters = measuredDm() / 10
         shownMeters = if (stage == Live.Stage.RUNNING) maxOf(shownMeters, meters) else meters
         return Live(
             mode = mode,
@@ -513,6 +521,8 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
             lost = lost,
         )
     }
+
+    private fun measuredDm(): Int = rounds.sumOf { it.result?.times(10) ?: it.measuredDm }
 
     private fun meters(round: RoundData): Double? = round.result?.toDouble() ?: if (round.gap) null else round.measuredDm / 10.0
 

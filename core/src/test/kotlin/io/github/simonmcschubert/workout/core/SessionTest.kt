@@ -247,23 +247,31 @@ class SessionTest {
 
     @Test
     fun `the last heart rate of the workout before does not replace the summary`() {
-        val sim = Sim(v4)
-        sim.run(3000 + 60_000)
-        sim.connect(false)
-        sim.run(500)
-        sim.session.stop(sim.now)
-        sim.run(2000)
-        sim.connected = true
-        sim.session.receive(Signal.Monitor(true), sim.now)
-        val packets = sim.pm5.receive(Csafe.TERMINATE).second
-        // Its second half gets lost.
-        sim.deliver(packets.filter { it.first == Pm5.SUMMARY })
-        val summary = EndSummary.parse(sim.pm5.lastSummary)!!
-        sim.session.receive(Signal.End(summary.copy(logged = summary.logged - 1, distanceDm = 40_000)), sim.now)
-        sim.session.receive(Signal.EndMore(EndExtra(summary.logged - 1, 1, 1, 1)), sim.now)
-        val workout = sim.finish()
-        assertEquals(sim.pm5.meters, workout.meters!!.toDouble(), 1.0)
-        assertNull(workout.totals!!.kcal)
+        // The summary comes after the final status or just before it, and the other one before or after it.
+        for (late in listOf(true, false)) for (otherFirst in listOf(true, false)) {
+            val sim = Sim(v4)
+            sim.run(3000 + 60_000)
+            val packets = sim.pm5.receive(Csafe.TERMINATE).second
+            val summary = EndSummary.parse(sim.pm5.lastSummary)!!
+            fun other() {
+                sim.session.receive(Signal.End(summary.copy(logged = summary.logged - 1, distanceDm = 40_000, strokeRate = 18)), sim.now)
+                sim.session.receive(Signal.EndMore(EndExtra(summary.logged - 1, 1, 1, 1)), sim.now)
+            }
+            // The second half of its own gets lost.
+            fun own() = sim.deliver(packets.filter { it.first == Pm5.SUMMARY })
+            fun status() = sim.deliver(packets.filter { it.first == Pm5.GENERAL_STATUS }.ifEmpty { sim.pm5.status() })
+            if (late) status()
+            if (otherFirst) other()
+            own()
+            sim.now += 10
+            if (!late) status()
+            assertEquals(Live.Stage.ENDING, sim.session.stage)
+            if (!otherFirst) other()
+            val workout = sim.finish()
+            assertEquals(sim.pm5.meters, workout.meters!!.toDouble(), 1.0)
+            assertEquals(summary.strokeRate, workout.totals!!.strokeRate)
+            assertNull(workout.totals.kcal)
+        }
     }
 
     @Test

@@ -146,7 +146,7 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
         }
         app.screen = if (workout != null) Screen.Summary(workout.startedAt) else Screen.Start
         if (workout != null) {
-            after = scope.launch { listen(session) }
+            after = scope.launch { listen(session, workout) }
             app.syncHealth()
             WorkoutService.update(app)
         }
@@ -154,10 +154,10 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
         if (workout == null) release()
     }
 
-    private suspend fun listen(session: Session) {
+    private suspend fun listen(session: Session, saved: Workout) {
         try {
             withTimeoutOrNull(AFTER_MS) {
-                var totals = session.workout()?.totals
+                var totals = saved.totals
                 while (true) {
                     delay(SAVE_MS)
                     val workout = session.workout()
