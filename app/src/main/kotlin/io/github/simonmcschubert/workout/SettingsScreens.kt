@@ -144,12 +144,13 @@ private fun Link(title: String, details: String?, icon: ImageVector, onClick: ()
 
 /** Whether the rows reach other health apps. A tap turns it on, or tries again. */
 @Composable
-fun HealthLink(state: HealthConnect.State, onClick: () -> Unit) {
-    val status = when (state) {
+fun HealthLink(health: HealthConnect, onClick: () -> Unit) {
+    val last = health.syncedAt?.let { "Last workout synced ${moment(it)}." }
+    val status = when (health.state) {
         HealthConnect.State.OFF -> "Off. Turn it on to see your rows and heart rate in health apps."
-        HealthConnect.State.PARTLY -> "On, but not everything is allowed"
-        HealthConnect.State.ON -> "On. Every row goes there with its full heart rate."
-        HealthConnect.State.FAILED -> "The last row could not be written. The app tries again when you open it."
+        HealthConnect.State.PARTLY -> listOfNotNull("On, but not everything is allowed.", last).joinToString(" ")
+        HealthConnect.State.ON -> "On. " + (last ?: "Every row goes there with its full heart rate.")
+        HealthConnect.State.FAILED -> listOfNotNull("Not everything could be synced. The app tries again when you open it.", last).joinToString(" ")
     }
     Link("Health Connect", status, Icons.Heart, onClick)
 }
@@ -195,7 +196,7 @@ fun SettingsScreen(app: WorkoutApp, allowed: Boolean, onAllow: () -> Unit, onHea
         Section("Your data")
         Group(
             *listOfNotNull<@Composable () -> Unit>(
-                if (app.health.available) ({ HealthLink(app.health.state, onHealth) }) else null,
+                if (app.health.available) ({ HealthLink(app.health, onHealth) }) else null,
             ).toTypedArray(),
             { Link("Save backup", "One file with all workouts and settings", Icons.Save) { open = Dialog.BACKUP } },
             { Link("Restore backup", "Adds to what is on this phone", Icons.Open) { open = Dialog.RESTORE } },

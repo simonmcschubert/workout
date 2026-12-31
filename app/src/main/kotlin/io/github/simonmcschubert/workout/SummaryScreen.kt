@@ -65,16 +65,27 @@ import io.github.simonmcschubert.workout.core.averageBpm
 import io.github.simonmcschubert.workout.core.clock
 import io.github.simonmcschubert.workout.core.maxBpm
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.launch
 
 /** "Wed, 30 Dec 2026, 18:05" */
-fun Workout.day(): String = at("EEE, d MMM yyyy, HH:mm")
+fun Workout.day(): String = at(DAY)
 
-private fun Workout.at(pattern: String): String =
-    Instant.ofEpochMilli(startedAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH))
+private fun Workout.at(pattern: String): String = format(startedAt, pattern)
+
+/** "today, 18:05" or "Wed, 30 Dec 2026, 18:05" */
+fun moment(ms: Long): String {
+    val today = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate() == LocalDate.now()
+    return format(ms, if (today) "'today', HH:mm" else DAY)
+}
+
+private const val DAY = "EEE, d MMM yyyy, HH:mm"
+
+private fun format(ms: Long, pattern: String): String =
+    Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH))
 
 private enum class Open { MENU, DISTANCE, RAW_DATA, DELETE }
 
@@ -124,7 +135,7 @@ fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, unit: SpeedUn
         }
         // Otherwise nobody notices that the row is missing in the health app.
         if (app.health.available && (app.health.state == HealthConnect.State.OFF || app.health.state == HealthConnect.State.FAILED)) {
-            Box(Modifier.padding(top = 28.dp)) { Group({ HealthLink(app.health.state, onHealth) }) }
+            Box(Modifier.padding(top = 28.dp)) { Group({ HealthLink(app.health, onHealth) }) }
         }
         trace?.let { HeartCurve(workout, it, zones) }
         if (workout.rounds.size > 1) {
@@ -315,10 +326,11 @@ private fun ZoneTimes(times: List<Long>) {
     }
 }
 
-/** One line per workout, in a card per month. */
+/** One line per workout, in a card per month. Those in [notSynced] say so; the others need no mark. */
 @Composable
 fun HistoryScreen(
     workouts: List<Workout>?,
+    notSynced: Set<Long>,
     unit: SpeedUnit,
     list: LazyListState,
     onOpen: (Workout) -> Unit,
@@ -344,13 +356,18 @@ fun HistoryScreen(
                 val bottom = if (i == rows.lastIndex) 18.dp else 0.dp
                 Column(Modifier.clip(RoundedCornerShape(top, top, bottom, bottom)).background(Surface)) {
                     if (i > 0) Divider()
-                    HistoryCells(
-                        listOf(
-                            workout.at("EEE d"), workout.plan.title, workout.meters?.toString() ?: "–",
-                            workout.paceMs?.let { unit.show(it, tenths = false) } ?: "–",
-                        ),
-                        Modifier.clickable(role = Role.Button) { onOpen(workout) }.heightIn(min = 58.dp).padding(horizontal = 16.dp),
-                    )
+                    Column(
+                        Modifier.clickable(role = Role.Button) { onOpen(workout) }.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                        Arrangement.Center,
+                    ) {
+                        HistoryCells(
+                            listOf(
+                                workout.at("EEE d"), workout.plan.title, workout.meters?.toString() ?: "–",
+                                workout.paceMs?.let { unit.show(it, tenths = false) } ?: "–",
+                            ),
+                        )
+                        if (workout.startedAt in notSynced) Label("Not synced to Health Connect", 14, color = Dim)
+                    }
                 }
             }
         }
@@ -359,7 +376,7 @@ fun HistoryScreen(
 }
 
 @Composable
-private fun HistoryCells(cells: List<String>, modifier: Modifier, header: Boolean = false) = Table {
+private fun HistoryCells(cells: List<String>, modifier: Modifier = Modifier, header: Boolean = false) = Table {
     Row(modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         cells.forEachIndexed { i, text ->
             Label(

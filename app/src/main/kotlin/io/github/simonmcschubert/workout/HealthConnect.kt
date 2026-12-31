@@ -55,6 +55,10 @@ class HealthConnect(private val context: Context, private val store: Store) {
     var state by mutableStateOf(State.OFF)
         private set
 
+    /** When it last took a workout, in ms since 1970. */
+    var syncedAt by mutableStateOf(store.healthSyncedAt)
+        private set
+
     enum class State { OFF, PARTLY, ON, FAILED }
 
     private fun allowed(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
@@ -82,6 +86,10 @@ class HealthConnect(private val context: Context, private val store: Store) {
                 delete(manager, startedAt, types - records.map { it.javaClass }.toSet())
                 if (records.isNotEmpty()) await<InsertRecordsResponse> { manager.insertRecords(records, executor, it) }
                 store.synced(startedAt, version)
+                if (records.isNotEmpty()) {
+                    syncedAt = System.currentTimeMillis()
+                    store.healthSyncedAt = syncedAt
+                }
             }
         }
     }
