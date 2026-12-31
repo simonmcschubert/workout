@@ -40,7 +40,8 @@ class WorkoutApp : Application() {
     val store by lazy { Store(this) }
     val health by lazy { HealthConnect(this, store) }
     val runner by lazy { Runner(this, scope) }
-    val devices: DeviceSource by lazy { createDeviceSource(this, recorder, runner::receive) }
+    val remembered by lazy { Remembered(this) }
+    val devices: DeviceSource by lazy { createDeviceSource(this, recorder, remembered, runner::receive) }
 
     /** Done when older workouts have what [addTraces] adds. Before that they would go to Health Connect incomplete. */
     private lateinit var ready: Job
@@ -108,6 +109,7 @@ class WorkoutApp : Application() {
     }
 
     fun releaseDevices() {
-        if (visible == 0 && !runner.listening) devices.stop()
+        if (runner.listening) return
+        if (visible == 0) devices.stop() else devices.hold(false)
     }
 }

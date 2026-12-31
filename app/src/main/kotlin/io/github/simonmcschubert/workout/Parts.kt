@@ -4,6 +4,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -28,6 +29,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.maxLengthTrim
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
@@ -50,6 +57,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -69,6 +77,7 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -256,6 +265,31 @@ fun Item(
     }
     end()
 }
+
+/** One of the things to do in a [Sheet]. */
+@Composable
+fun Action(title: String, details: String?, icon: ImageVector, onClick: () -> Unit) =
+    Item(title, Modifier.clickable(role = Role.Button, onClick = onClick), details, icon, side = 0.dp)
+
+/** A field for a short text. [hint] shows while it is empty. */
+@Composable
+fun TextLine(state: TextFieldState, description: String, length: Int, modifier: Modifier = Modifier, hint: String = "", onDone: (() -> Unit)? = null) =
+    BasicTextField(
+        state, modifier.fillMaxWidth().semantics { contentDescription = description },
+        inputTransformation = InputTransformation.maxLengthTrim(length),
+        textStyle = TextStyle(Light, 20.sp), lineLimits = TextFieldLineLimits.SingleLine, cursorBrush = SolidColor(Light),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        onKeyboardAction = { usual -> if (onDone != null) onDone() else usual() },
+        decorator = { inner ->
+            Box(
+                Modifier.border(2.dp, Color(0xFF6B787C), RoundedCornerShape(14.dp)).heightIn(min = 56.dp).padding(horizontal = 16.dp),
+                Alignment.CenterStart,
+            ) {
+                if (state.text.isEmpty()) Label(hint, 20, color = Dim)
+                inner()
+            }
+        },
+    )
 
 /** Columns have no room to wrap, so very large text settings count only in part. */
 @Composable

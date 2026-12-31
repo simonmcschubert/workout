@@ -67,7 +67,7 @@ fun StartScreen(app: WorkoutApp, allowed: Boolean, onAllow: () -> Unit) {
         },
     ) {
         if (allowed) {
-            DeviceChips(devices) { showDevices = true }
+            DeviceChips(app, devices) { showDevices = true }
         } else {
             SmallButton("Allow Bluetooth for PM5 and heart rate", Modifier.fillMaxWidth(), Icons.Bluetooth, onClick = onAllow)
         }
