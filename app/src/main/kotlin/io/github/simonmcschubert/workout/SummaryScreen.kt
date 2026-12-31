@@ -2,6 +2,7 @@ package io.github.simonmcschubert.workout
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +28,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,7 +38,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -51,6 +56,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.simonmcschubert.workout.core.Plan
+import io.github.simonmcschubert.workout.core.Totals
+import io.github.simonmcschubert.workout.core.Trace
 import io.github.simonmcschubert.workout.core.Workout
 import io.github.simonmcschubert.workout.core.SpeedUnit
 import io.github.simonmcschubert.workout.core.Zones
@@ -76,6 +83,7 @@ private enum class Open { MENU, DISTANCE, RAW_DATA, DELETE }
 fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, unit: SpeedUnit, onRawData: (() -> Unit)?, fromHistory: Boolean, onClose: () -> Unit) {
     var open by remember { mutableStateOf<Open?>(null) }
     val entry = workout.logEntry()
+    val trace by remember(workout.startedAt) { app.store.trace(workout.startedAt) }.collectAsState(null)
     // A corrected distance changes the entry, so it has to be copied again.
     var copied by remember(entry) { mutableStateOf(false) }
 
@@ -114,11 +122,13 @@ fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, unit: SpeedUn
             Fact(workout.beats.averageBpm?.toString() ?: "–", "avg bpm")
             Fact(workout.beats.maxBpm?.toString() ?: "–", "max bpm")
         }
+        trace?.let { HeartCurve(workout, it, zones) }
         if (workout.rounds.size > 1) {
             Section("Rounds")
             Table { Rounds(workout, unit) }
         }
         if (workout.beats.isNotEmpty()) ZoneTimes(zones.times(workout.beats))
+        workout.totals?.let { Pm5Results(it) }
         Section("Log entry")
         SelectionContainer(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Surface).padding(18.dp, 16.dp)) {
             BasicText(entry, style = TextStyle(Light, 16.sp, FontWeight.Medium, fontFamily = FontFamily.Monospace, lineHeight = 24.sp))
@@ -139,7 +149,10 @@ fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, unit: SpeedUn
             SheetButtons("Cancel", { hide {} })
         }
         Open.DISTANCE -> DistanceSheet(workout.meters, close) { meters ->
-            app.scope.launch { app.store.save(workout.copy(corrected = meters.takeIf { it != workout.measured })) }
+            app.scope.launch {
+                app.store.correct(workout.startedAt, meters.takeIf { it != workout.measured })
+                app.syncHealth()
+            }
         }
         Open.RAW_DATA -> Ask(
             "Save raw data",
@@ -150,7 +163,7 @@ fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, unit: SpeedUn
         Open.DELETE -> Ask(
             "Delete this workout?", "${workout.plan.title}, ${workout.day()}. It can't be brought back.", "Delete", close, "Keep",
         ) {
-            app.scope.launch { app.store.delete(workout) }
+            app.delete(workout)
             onClose()
         }
         null -> {}
@@ -190,6 +203,60 @@ private fun DistanceSheet(meters: Int?, onClose: () -> Unit, onSave: (Int) -> Un
         )
         SheetButtons("Cancel", { close {} }, "Save", ::save)
     }
+
+@Composable
+private fun Pm5Results(totals: Totals) {
+    Section("Measured by the PM5")
+    Group(
+        *listOfNotNull(
+            totals.watts?.let { "Average power" to "$it W" },
+            "Stroke rate" to "${totals.strokeRate} /min",
+            totals.kcal?.let { "Calories" to "$it kcal" },
+            "Drag factor" to "${totals.dragFactor}",
+            totals.restMeters?.takeIf { it > 0 }?.let { "Rowed in the rests" to "$it m" },
+        ).map<Pair<String, String>, @Composable () -> Unit> { (name, value) ->
+            {
+                Row(Modifier.fillMaxWidth().padding(18.dp, 12.dp), Arrangement.SpaceBetween) {
+                    Label(name, 17, color = Dim)
+                    Label(value, 17, weight = FontWeight.Bold)
+                }
+            }
+        }.toTypedArray(),
+    )
+}
+
+/** Every reading from the first stroke to the last one after the end, in the colors of the zones. The rests are light. */
+@Composable
+private fun HeartCurve(workout: Workout, trace: Trace, zones: Zones) {
+    val begin = workout.beginMs ?: return
+    val end = workout.endMs ?: return
+    val readings = remember(trace, begin) { trace.heart.filterKeys { it >= begin }.toSortedMap().toList() }
+    if (readings.size < 2) return
+    val last = maxOf(end, readings.last().first)
+    val low = readings.minOf { it.second }
+    val high = readings.maxOf { it.second }
+    Section("Heart rate")
+    Canvas(
+        Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(18.dp)).background(Surface)
+            .semantics { contentDescription = "Heart rate during the workout, from $low to $high bpm" },
+    ) {
+        val edge = 14.dp.toPx()
+        fun x(ms: Long) = (ms - begin).toFloat() / (last - begin) * size.width
+        fun y(bpm: Int) = size.height - edge - (bpm - low).toFloat() / (high - low).coerceAtLeast(1) * (size.height - 2 * edge)
+        val rests = workout.rounds.mapIndexedNotNull { i, round -> round.at?.let { it + round.ms to (workout.rounds.getOrNull(i + 1)?.at ?: last) } }
+        for ((from, to) in rests) if (to > from) drawRect(Raised, Offset(x(from), 0f), Size(x(to) - x(from), size.height))
+        readings.zipWithNext { (t1, a), (t2, b) ->
+            // Without readings there is no line.
+            if (t2 - t1 <= GAP_MS) drawLine(ZoneColors[zones.of(b) - 1], Offset(x(t1), y(a)), Offset(x(t2), y(b)), 2.5.dp.toPx(), StrokeCap.Round)
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween) {
+        Label("$low to $high bpm", 15, color = Dim)
+        trace.recoveryBpm(workout)?.let { Label("$it bpm one minute after", 15, color = Dim) }
+    }
+}
+
+private const val GAP_MS = 5000L
 
 @Composable
 private fun Fact(value: String, unit: String) = Column {

@@ -29,6 +29,8 @@ data class Backup(
     val workouts: List<Workout>,
     val plans: List<Plan>,
     val settings: Settings,
+    /** By [Workout.startedAt]. */
+    val traces: Map<Long, Trace> = emptyMap(),
 ) {
     fun encode(): String = AppJson.encodeToString(serializer(), this)
 

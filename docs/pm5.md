@@ -9,16 +9,19 @@ revision 0.31. Hardware notes come from
 - Some firmware does not advertise the discovery service `0000`. The app also
   accepts the device information service `0010` and names starting with "PM5".
 - Status packets come every 500 ms by default. The app asks for 250 ms (`0034`).
-- The app subscribes to every rowing characteristic except the force curve
-  (`003d`) and the combined channel (`0080`), which only repeats the others.
+- The app subscribes to every rowing characteristic except the combined channel
+  (`0080`), which only repeats the others.
 
 | Id | Content | Decoded |
 | --- | --- | --- |
 | `0031` | time, distance, workout state, drag factor | yes |
-| `0032` | pace, stroke rate, heart rate, rest distance and time | yes |
-| `0033`, `0035`, `0036`, `0038`, `003a` | averages, strokes, more results | recorded only |
-| `0037` | result of each split or interval | meters and number |
-| `0039` | summary at the end | total distance |
+| `0032` | speed, pace, stroke rate, heart rate, rest distance and time | yes |
+| `0033` | averages so far | recorded only |
+| `0035` | each stroke: length, drive and recovery time, distance, forces, work, count | yes |
+| `0036` | each stroke: power, calories per hour, count | power and count |
+| `0037`, `0038` | result of each split or interval | time, meters, rest meters, stroke rate, calories, power, drag factor |
+| `0039`, `003a` | summary at the end | the same for the workout, recovery heart rate |
+| `003d` | force curve of each stroke | recorded only |
 
 ## Setting a workout
 
@@ -47,15 +50,18 @@ One line per packet or note, separated by tabs: milliseconds since the start,
 source (`pm5`, `strap`, `app` for commands), channel, bytes as hex. Notes have the channel
 `note`. Notes from before the start have a negative time.
 
-## To check on real devices
+## Seen on a real PM5
 
-The app handles both answers to the first two; `FakePm5` simulates them.
+Firmware 459.037, one free row and one 4 x 4 min with 3 min rest.
 
-- Do time and distance start again with each interval, or go on?
-- Is the number of an interval result counted from 0 or 1, and does it come
-  before or after the rest?
-- Does the summary include meters rowed in a rest? The app then ignores it and
-  adds up the rounds.
-- Does the PM5 take variable intervals without a target pace?
-- Does Just Row go on after three minutes without a stroke?
-- Can the strap serve the PM5 and the phone at the same time?
+- Time and distance start again with each interval. The distance goes on in the rest.
+- Interval results count from 1 and come after the rest, the last one at the end.
+- The summary leaves out meters rowed in a rest; `003a` has them separately.
+- The PM5 takes variable intervals without a target pace.
+- The rest clock (`0032`) runs in whole seconds and shows 0.8 to 2.1 s too much. The app
+  counts the rest itself and only follows the PM5 when they are more than 1.5 s apart.
+- `0035` comes twice per stroke.
+- The strap serves the PM5 and the phone at the same time, and both show the same heart
+  rate. The PM5's own heart rate results were all 0, so the app uses the strap's.
+
+Not checked yet: does Just Row go on after three minutes without a stroke?

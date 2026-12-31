@@ -1,12 +1,12 @@
 # Workout
 
 An Android app for rowing on a Concept2 with a PM5 monitor: pick a workout, row
-with one clear screen, copy the finished entry into a workout log. No account,
-no cloud, no ads.
+with one clear screen, copy the finished entry into a workout log, and pass it on
+to your health app. No account, no cloud, no ads.
 
 **State:** 0.3 is a pre-release with a new design. The PM5 part follows Concept2's
-documentation and is tested against a simulated PM5; the check against a real
-one is under way.
+documentation and was checked against recordings of a free row and of intervals
+on a real PM5.
 
 ## Use
 
@@ -17,13 +17,33 @@ one is under way.
 3. Row. The screen may be off, and a lost connection comes back by itself.
 4. **Copy log entry**, then **Done**. The menu at the top right corrects the
    distance, saves the raw data or deletes the workout.
+5. Keep the strap on for one more minute, and the summary also shows how far your
+   heart rate has dropped by then.
 
 - **Workouts:** 4 x 4 min, 4 x 3 min, Zone 2, free row, and your own.
 - **Without a PM5** the app keeps time and heart rate, and the distance is typed
   in at the end.
 - **Before the first stroke,** Cancel goes back.
 - **To stop early,** hold "Hold to end" for a second, or press Menu on the PM5.
-- **Settings:** heart rate zones, watts or pace per 500 m, sound, devices, backup and restore in one file.
+- **Settings:** heart rate zones, watts or pace per 500 m, sound, devices, Health
+  Connect, backup and restore in one file.
+
+## What is saved
+
+- **From the strap:** every heart rate reading, about one per second, from Start
+  to a minute after the end.
+- **From the PM5:** time, meters, pace, power, stroke rate, calories and drag factor,
+  for the workout, each round and each stroke.
+- **Raw data:** everything both sent, one file per workout, up to 1 MB per hour.
+  Workouts from older versions get their heart rate curve and strokes from it, if
+  it is still there. It is not part of the backup.
+
+**Health Connect** is the place on the phone where Android's health apps share data.
+Turn it on in Settings > Health Connect. Each workout then goes there with its
+rounds and rests, the full heart rate, distance, calories, power and speed, also
+the workouts whose raw data the phone still has. Corrected and deleted workouts
+change there too.
+The app only writes; it cannot read your health data.
 
 ## Requirements
 
@@ -46,6 +66,8 @@ D1:D9:77:98:CD:12:6F:AA:EF:62:86:DA:6A:F5:3B:5F:52:4D:55:83:09:97:06:E9:25:9E:82
   Android blocks every connection.
   [`scripts/check-apk.sh`](scripts/check-apk.sh) checks each build.
 - Workouts stay on the phone until you copy or save them, and are left out of Android's cloud backups.
+- Health Connect gets them only if you allow it. What other health apps do with them is up
+  to those apps.
 - No analytics and no crash reports.
 
 ## Build

@@ -20,9 +20,12 @@ class SessionTest {
         onPm5: Plan? = plan,
     ) {
         var now = 1_000_000L
-        val session = Session(plan, mode, 0, now)
+        /** The setup took a second. */
+        val session = Session(plan, mode, 0, now, origin = now - 1000)
         val cues = mutableListOf<Pair<Long, Cue>>()
         var connected = true
+        val origin = now - 1000
+        var recording: MutableList<Entry>? = null
         private val offset = delayMs
         private val start = now
 
@@ -38,7 +41,7 @@ class SessionTest {
             while (now < end && session.stage != Live.Stage.DONE) {
                 now += 10
                 if ((now - offset) % 250 == 0L) deliver(pm5.advance(250))
-                if (strap && now % 1000 == 0L) session.receive(Signal.Strap(HeartRate(150, true)), now)
+                if (strap && now % 1000 == 0L) heartRate(150)
                 if (now % 200 == 0L) {
                     session.tick(now)
                     session.takeCues().forEach { cues += now - start to it }
@@ -48,7 +51,15 @@ class SessionTest {
 
         fun deliver(packets: List<Pair<Int, ByteArray>>) {
             if (!connected) return
-            for ((id, bytes) in packets) session.receive(Signal.parse(id, bytes)!!, now)
+            for ((id, bytes) in packets) {
+                recording?.add(Entry.Packet(now - origin, "pm5", "%04x".format(id), bytes.toHex()))
+                session.receive(Signal.parse(id, bytes)!!, now)
+            }
+        }
+
+        private fun heartRate(bpm: Int) {
+            recording?.add(Entry.Packet(now - origin, "strap", "2a37", byteArrayOf(6, bpm.toByte()).toHex()))
+            session.receive(Signal.Strap(HeartRate(bpm, true)), now)
         }
 
         fun connect(on: Boolean) {
@@ -77,6 +88,99 @@ class SessionTest {
                 "## Rowing Machine\n4 rounds of 4 min\nwith 3 min rest\n${sim.pm5.meters.toInt()} m\nnote: VO2max",
                 workout.logEntry(),
             )
+        }
+    }
+
+    @Test
+    fun `every heart rate and every stroke is kept with its time`() {
+        val sim = Sim(v4)
+        val workout = sim.finish()
+        val trace = sim.session.trace()
+        // Once a second, also before the first stroke and in the rests.
+        assertEquals((2..1504).toList(), trace.heart.keys.map { (it / 1000).toInt() })
+        // Set after one second, first stroke three seconds later, then every seven minutes.
+        assertEquals(listOf(4, 424, 844, 1264), workout.rounds.map { ((it.at!! + 250) / 1000).toInt() })
+        assertEquals(4000.0, workout.beginMs!!.toDouble(), 400.0)
+        assertEquals(1504_000.0, workout.endMs!!.toDouble(), 700.0)
+        for (round in workout.rounds) {
+            val strokes = trace.strokesIn(round)
+            assertEquals((1..96).toList(), strokes.map { it.number })
+            assertTrue(strokes.all { it.watts == 203 && it.strokeRate == 26 && it.speed == 4166 && it.lengthCm == 132 && it.recoveryMs == 1700 })
+        }
+    }
+
+    @Test
+    fun `the results of the PM5 are kept`() {
+        val workout = Sim(v4).finish()
+        assertEquals(List(4) { Split(it + 1, 240_000, 1000, 0, 26, 66, 203, 120) }, workout.splits)
+        assertEquals(Totals(26, 120, 266, 203, 1125), workout.totals)
+    }
+
+    @Test
+    fun `heart rate goes on after the end, and the PM5 adds the one after a minute`() {
+        val sim = Sim(Plan("a", 1, 60))
+        val workout = sim.finish()
+        val end = sim.pm5.lastSummary
+        for (s in 1..70) sim.session.receive(Signal.Strap(HeartRate(150 - s, true)), sim.now + s * 1000)
+        assertEquals(90.0, sim.session.trace().recoveryBpm(workout)!!.toDouble(), 2.0)
+        assertNull(sim.session.workout()!!.totals!!.recoveryBpm)
+        val later = end.copyOf().also { it[16] = 95 }
+        // Of another workout, which the PM5 may still send.
+        sim.session.receive(Signal.parse(Pm5.SUMMARY, later.copyOf().also { it[0] = 1 })!!, sim.now)
+        assertNull(sim.session.workout()!!.totals!!.recoveryBpm)
+        sim.session.receive(Signal.parse(Pm5.SUMMARY, later)!!, sim.now)
+        assertEquals(workout.copy(totals = workout.totals!!.copy(recoveryBpm = 95)), sim.session.workout())
+    }
+
+    @Test
+    fun `a summary that comes late still counts`() {
+        val sim = Sim(Plan("a", 1, 60))
+        sim.run(55_000)
+        sim.connect(false)
+        assertNull(sim.finish().totals)
+        repeat(40) { sim.pm5.advance(250) }
+        val summary = EndSummary.parse(sim.pm5.lastSummary)!!
+        sim.connect(true)
+        sim.session.receive(Signal.End(summary), sim.now)
+        sim.session.receive(Signal.EndMore(EndExtra(summary.logged + 1, 1, 1, 1)), sim.now)
+        sim.session.receive(Signal.EndMore(EndExtra(summary.logged, 16, 203, 0)), sim.now)
+        assertEquals(Totals(26, 120, 16, 203, 0), sim.session.workout()!!.totals)
+    }
+
+    @Test
+    fun `the heart rate of the PM5 fills in while the strap does not reach the phone`() {
+        val sim = Sim(v4, strap = false)
+        val status = FakePm5().status().last().second.also { it[6] = 120 }
+        for (i in 0..40) sim.session.receive(Signal.parse(Pm5.ADDITIONAL_STATUS, status)!!, sim.now + i * 250)
+        assertEquals((0..10).map { 1000L + it * 1000 }, sim.session.trace().heart.keys.toList())
+        sim.session.receive(Signal.Strap(HeartRate(140, true)), sim.now + 10_100)
+        sim.session.receive(Signal.parse(Pm5.ADDITIONAL_STATUS, status)!!, sim.now + 12_000)
+        assertEquals(140, sim.session.trace().heart.values.last())
+    }
+
+    @Test
+    fun `a recording gives the same workout again`() {
+        for (stop in listOf(false, true)) {
+            val sim = Sim(v4)
+            // During the setup the PM5 still reports the workout before.
+            val before = FakePm5().also { pm5 -> Csafe.program(v4).forEach(pm5::receive) }
+            val old = List(400) { before.advance(250) }.last().map { (id, bytes) -> Entry.Packet(500, "pm5", "%04x".format(id), bytes.toHex()) }
+            val recording = mutableListOf(Entry.Note(-5, "app", Recording.REFUSED), *old.toTypedArray(), Entry.Note(1000, "app", Recording.TAKEN))
+            sim.recording = recording
+            if (stop) {
+                sim.run(3000 + 240_000 + 180_000 + 120_000)
+                recording += Entry.Packet(sim.now - sim.origin, "app", "0021", Csafe.TERMINATE.toHex())
+                sim.session.stop(sim.now)
+                sim.deliver(sim.pm5.receive(Csafe.TERMINATE).second)
+            }
+            val workout = sim.finish()
+            val bare = workout.copy(rounds = workout.rounds.map { it.copy(at = null) }, splits = emptyList(), totals = null, corrected = 5)
+            val (again, trace) = replay(bare, recording)
+            assertEquals(workout.splits, again.splits)
+            assertEquals(workout.totals, again.totals)
+            assertEquals(5, again.corrected)
+            workout.rounds.zip(again.rounds).forEach { (a, b) -> assertEquals(a.at!!.toDouble(), b.at!!.toDouble(), 400.0) }
+            assertEquals(sim.session.trace(), trace)
         }
     }
 
@@ -121,6 +225,7 @@ class SessionTest {
                 val live = sim.live
                 if (live.phaseIndex == before.phaseIndex && live.phase != null) {
                     assertTrue("$before $live", live.clockMs <= before.clockMs + 1)
+                    assertTrue("$before $live", live.meters >= before.meters)
                 }
                 before = live
             }

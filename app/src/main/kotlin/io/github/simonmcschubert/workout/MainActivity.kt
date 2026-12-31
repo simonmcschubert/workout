@@ -79,6 +79,8 @@ class MainActivity : ComponentActivity() {
         app.visible++
         allowed = app.mayUseBluetooth
         if (allowed) app.devices.start()
+        // Access may have changed in the settings, and what failed before may work now.
+        app.syncHealth()
     }
 
     override fun onStop() {
@@ -223,12 +225,12 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Summary(workout: Workout, fromHistory: Boolean, onClose: () -> Unit) {
-        val raw = remember(workout.startedAt) { app.recorder.file(workout.startedAt) }
+        val raw = remember(workout.startedAt) { app.recorder.name(workout.startedAt) }
         val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/tab-separated-values")) { to ->
-            if (to != null && raw != null) app.scope.launch { say(if (write(to) { raw.readBytes() }) "Raw data saved" else "Could not save the file") }
+            if (to != null && raw != null) app.scope.launch { say(if (write(to) { app.recorder.read(workout.startedAt) }) "Raw data saved" else "Could not save the file") }
         }
         val settings by app.store.settings.collectAsState()
-        SummaryScreen(app, workout, settings.zones, settings.unit, raw?.let { { save.launch("workout-${it.name}") } }, fromHistory, onClose)
+        SummaryScreen(app, workout, settings.zones, settings.unit, raw?.let { { save.launch("workout-$it") } }, fromHistory, onClose)
     }
 
     @Composable
@@ -242,8 +244,14 @@ class MainActivity : ComponentActivity() {
         val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { from ->
             if (from != null) app.scope.launch { say(restore(from)) }
         }
+        // After two refusals Android no longer asks. To take access back, its settings are the place too.
+        val health = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+            app.syncHealth()
+            if (answers.isNotEmpty() && answers.none { (permission, given) -> given || shouldShowRequestPermissionRationale(permission) }) openSettings()
+        }
         SettingsScreen(
             app, allowed, allow(),
+            onHealth = { if (app.health.state == HealthConnect.State.ON) openSettings() else health.launch(HealthConnect.ALL.toTypedArray()) },
             onBackup = { save.launch("workout-backup-${LocalDate.now()}.json") },
             onRestore = { open.launch(arrayOf("*/*")) },
         )
@@ -273,6 +281,8 @@ class MainActivity : ComponentActivity() {
         } ?: return "Could not read the file"
         val backup = Backup.decode(text) ?: return "This file is not a backup of this app"
         app.store.restore(backup)
+        app.addTraces()
+        app.syncHealth()
         return "Restored ${backup.workouts.size} workouts"
     }
 

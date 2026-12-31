@@ -163,8 +163,8 @@ class BluetoothDevices(
     }
 
     /**
-     * All data the PM5 offers, except the force curve and the combined channel
-     * that repeats the rest, and its answers to commands.
+     * All data the PM5 offers and its answers to commands. Only the combined channel
+     * is left out, because it repeats the rest.
      */
     private fun isWanted(c: BluetoothGattCharacteristic): Boolean {
         val id = Pm5.shortId(c.uuid.toString()) ?: return false
@@ -172,7 +172,7 @@ class BluetoothDevices(
             return c.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
         }
         return Pm5.shortId(c.service.uuid.toString()) == Pm5.ROWING_SERVICE &&
-            id != Pm5.FORCE_CURVE && id != Pm5.MULTIPLEXED &&
+            id != Pm5.MULTIPLEXED &&
             c.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0
     }
 
