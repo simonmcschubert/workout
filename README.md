@@ -42,7 +42,7 @@ on a real PM5.
 **Health Connect** is the place on the phone where Android's health apps share data.
 Turn it on in Settings > Health Connect, or in the summary after a row. Each workout
 then goes there as "Rowing: 4 × 4 min", with its rounds and rests, the full heart rate,
-distance, calories, power and speed, also the workouts whose raw data the phone still
+distance, calories, power and speed, and the device that measured each, also the workouts whose raw data the phone still
 has. Corrected and deleted workouts change there too. The settings show when the
 last workout was synced, and the history marks workouts that are not synced.
 The app only writes; it cannot read your health data.

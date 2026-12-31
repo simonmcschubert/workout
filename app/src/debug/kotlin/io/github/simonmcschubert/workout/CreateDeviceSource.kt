@@ -34,7 +34,7 @@ private class FakeDevices(
     private val handler = Handler(Looper.getMainLooper())
     private var pm5 = FakePm5()
     private val strap = FakeStrap(145)
-    private val names = mapOf(Kind.PM5 to "PM5 430000000 Row", Kind.STRAP to "Fake strap")
+    private val names = mapOf(Kind.PM5 to "PM5 430000000 Row", Kind.STRAP to "Fake strap 0A1B2C3D")
     private var running = false
 
     override val state = MutableStateFlow(DevicesState())
@@ -109,7 +109,7 @@ private class FakeDevices(
         if (state.value.connected(Kind.STRAP)) {
             val beat = strap.packet(SystemClock.elapsedRealtime())
             recorder.packet("strap", "2a37", beat)
-            HeartRate.parse(beat)?.let { received(Signal.Strap(it)) }
+            HeartRate.parse(beat)?.let { received(Signal.Strap(it, names.getValue(Kind.STRAP))) }
         }
         handler.postDelayed(::tick, 250)
     }

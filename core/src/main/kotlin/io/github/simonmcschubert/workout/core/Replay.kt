@@ -11,6 +11,8 @@ fun replay(workout: Workout, recording: List<Entry>): Pair<Workout, Trace> {
     val ready = notes.find { it.source == "app" && it.text in MODES }
     val mode = MODES[ready?.text] ?: Mode.ALONE
     val session = Session(workout.plan, mode, workout.startedAt, ready?.atMs ?: 0, origin = 0)
+    // Found before the start too. With several straps nearby it is not known which one was chosen, and one without a name is noted as null.
+    val strap = recording.filterIsInstance<Entry.Note>().mapNotNull { FOUND.find(it.text)?.groupValues?.get(1) }.distinct().singleOrNull()?.takeIf { it != "null" }.orEmpty()
     val terminate = Csafe.TERMINATE.toHex()
     // Older versions did not note it. The command comes later when the PM5 was away, and may be repeated.
     val stopNoted = notes.any { it.isStop }
@@ -34,7 +36,7 @@ fun replay(workout: Workout, recording: List<Entry>): Pair<Workout, Trace> {
                 entry.source == "app" -> if (!stopNoted && entry.hex == terminate && entry.atMs > (ready?.atMs ?: 0)) {
                     if (session.stage != Live.Stage.ENDING) session.stop(entry.atMs)
                 }
-                else -> entry.signal()?.let { session.receive(it, entry.atMs) }
+                else -> entry.signal(strap)?.let { session.receive(it, entry.atMs) }
             }
         }
     }
@@ -49,10 +51,13 @@ private val Entry.Note.isStop get() = source == "app" && text == Recording.STOPP
 
 private val Entry.Note.breaksOff get() = listOf("disconnected", "no answer", "silent").any(text::startsWith)
 
-private fun Entry.Packet.signal(): Signal? {
+private fun Entry.Packet.signal(strap: String): Signal? {
     val bytes = hex.hexToBytes()
-    if (source == "strap") return HeartRate.parse(bytes)?.let(Signal::Strap)
+    if (source == "strap") return HeartRate.parse(bytes)?.let { Signal.Strap(it, strap) }
     return channel.toIntOrNull(16)?.let { Signal.parse(it, bytes) }
 }
+
+/** What the app notes about a strap nearby. */
+private val FOUND = Regex("^found STRAP \"(.*)\", signal ")
 
 private const val TICK_MS = 100L

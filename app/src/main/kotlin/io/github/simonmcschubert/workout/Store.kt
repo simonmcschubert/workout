@@ -208,6 +208,21 @@ class Store(context: Context) {
     /** Finished workouts from before their course was kept, or whose app was killed. */
     suspend fun withoutTrace(): List<Workout> = rows.withoutTrace().map { AppJson.decodeFromString(it.data) }
 
+    /** Workouts from versions that did not keep who measured the heart rate. */
+    suspend fun withoutHeartFrom(): List<Workout> = if (heartFromAdded) emptyList() else rows.traces().mapNotNull { startedAt ->
+        forHealth(startedAt)?.takeIf { (_, trace) -> trace.heart.isNotEmpty() && trace.heartFrom == null }?.first
+    }
+
+    suspend fun heartFrom(startedAt: Long, from: String) {
+        val (_, trace) = forHealth(startedAt) ?: return
+        change(startedAt, trace.copy(heartFrom = from)) { it }
+    }
+
+    /** Whether [withoutHeartFrom] was done, because it reads all traces. */
+    var heartFromAdded: Boolean
+        get() = preferences.getBoolean(HEART_FROM, false)
+        set(done) = preferences.edit { putBoolean(HEART_FROM, done) }
+
     suspend fun unsynced(): List<Long> = rows.unsynced()
 
     /** By the time they began. */
@@ -261,12 +276,16 @@ class Store(context: Context) {
         ids.forEach(::forget)
         rows.putAll(
             backup.workouts.map { row(it, true) }, backup.plans.map(::row),
-            backup.traces.filterKeys { it in ids }.map { (startedAt, trace) -> row(startedAt, trace) },
+            backup.traces.filterKeys { it in ids }.map { (startedAt, trace) ->
+                // An older backup does not say who measured the heart rate, and has no raw data that does.
+                row(startedAt, trace.copy(heartFrom = trace.heartFrom ?: rows.traceRow(startedAt)?.let { AppJson.decodeFromString<Trace>(it.data).heartFrom }))
+            },
         ) { restored, here ->
             // A backup from an older version lacks details that the phone may have.
             AppJson.encodeToString(AppJson.decodeFromString<Workout>(restored).withDetailsOf(AppJson.decodeFromString(here)))
         }
         rows.allChanged(System.currentTimeMillis())
+        heartFromAdded = false
         change(backup.settings)
     }
 
@@ -283,7 +302,8 @@ class Store(context: Context) {
         const val GUIDED = "guided"
 
         /** A new name has every workout written once more, as when what the app writes has changed. */
-        const val HEALTH = "health2"
+        const val HEALTH = "health3"
+        const val HEART_FROM = "heartFrom"
         const val HEALTH_SYNCED = "healthSynced"
         const val DELETED = "deleted"
     }

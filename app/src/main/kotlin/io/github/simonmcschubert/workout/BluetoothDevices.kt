@@ -44,6 +44,9 @@ class BluetoothDevices(
     // Everything below is only touched on the handler.
     private val links = mutableMapOf<Kind, GattLink>()
     private val nearby = mutableMapOf<String, BluetoothDevice>()
+
+    /** What devices call themselves in the scan, by address: Android does not always know the name yet. */
+    private val names = mutableMapOf<String, String>()
     private var started = false
     private var scanning = false
     private var replies = Csafe.Replies()
@@ -186,7 +189,7 @@ class BluetoothDevices(
             replies.add(bytes)?.let { answer?.complete(it) }
             return
         }
-        val signal = (if (kind == Kind.STRAP) HeartRate.parse(bytes)?.let(Signal::Strap) else id?.let { Signal.parse(it, bytes) }) ?: return
+        val signal = (if (kind == Kind.STRAP) HeartRate.parse(bytes)?.let { Signal.Strap(it, links[kind]?.device?.let(::ownName).orEmpty()) } else id?.let { Signal.parse(it, bytes) }) ?: return
         state.update { it.with(signal) }
         onSignal(signal)
     }
@@ -236,6 +239,7 @@ class BluetoothDevices(
         }
         val address = result.device.address
         val new = nearby.put(address, result.device) == null
+        if (name != null) names[address] = name
         if (new) recorder.note("app", "found $kind \"$name\", signal ${result.rssi}, services $services")
         if (links.containsKey(kind)) return
         val found = Found(kind, address, name ?: address)
@@ -247,7 +251,9 @@ class BluetoothDevices(
         }
     }
 
-    private fun nameOf(device: BluetoothDevice): String = device.name ?: device.address
+    private fun ownName(device: BluetoothDevice): String? = device.name ?: names[device.address]
+
+    private fun nameOf(device: BluetoothDevice): String = ownName(device) ?: device.address
 
     companion object {
         val PERMISSIONS = listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)

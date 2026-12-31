@@ -12,7 +12,8 @@ sealed interface Signal {
     data class IntervalMore(val result: IntervalExtra) : Signal
     data class End(val summary: EndSummary) : Signal
     data class EndMore(val summary: EndExtra) : Signal
-    data class Strap(val rate: HeartRate) : Signal
+    /** [name]: what the strap calls itself, empty if that is not known. */
+    data class Strap(val rate: HeartRate, val name: String = "") : Signal
     data class Monitor(val connected: Boolean) : Signal
 
     companion object {
@@ -139,6 +140,7 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
     private var goingOnAt = now
 
     private val heart = mutableMapOf<Long, Int>()
+    private var heartFrom: String? = null
     private var heartAt = Long.MIN_VALUE / 2
     private val strokes = mutableListOf<Stroke>()
     private val splits = sortedMapOf<Int, Split>()
@@ -167,7 +169,7 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
     fun receive(signal: Signal, now: Long) {
         if (stage == Live.Stage.DONE) return afterwards(signal, now)
         when (signal) {
-            is Signal.Strap -> strap(signal.rate, now)
+            is Signal.Strap -> strap(signal.rate, signal.name, now)
             is Signal.Additional -> if (mode != Mode.ALONE || signal.status.heartRate != null) {
                 additional = Timed(signal.status, now)
                 heart(signal.status, now)
@@ -218,7 +220,7 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
     /** What still arrives once the workout is over: heart rate, and the PM5's summary with the one after a minute. */
     private fun afterwards(signal: Signal, now: Long) {
         when (signal) {
-            is Signal.Strap -> strap(signal.rate, now)
+            is Signal.Strap -> strap(signal.rate, signal.name, now)
             is Signal.Additional -> heart(signal.status, now)
             // The first one may come late too, when the connection broke at the end.
             is Signal.End -> if (mayBeOwn(signal.summary.logged, signal.summary)) summary(signal.summary.logged, now).first = signal.summary
@@ -242,10 +244,11 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
         return if (known != null) logged == known else summary != null && abs(summary.distanceDm - measuredDm()) <= roomDm()
     }
 
-    private fun strap(rate: HeartRate, now: Long) {
+    private fun strap(rate: HeartRate, name: String, now: Long) {
         if (rate.contact == false || rate.bpm <= 0) return
         strap = Timed(rate.bpm, now)
         heart[now - origin] = rate.bpm
+        heartFrom = HeartRate.nameWithoutSerial(name)
     }
 
     /** Once a second what the PM5 receives, while the strap does not reach the phone. */
@@ -253,6 +256,7 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
         if (status.heartRate == null || strap.let { it != null && now - it.at < FRESH_MS } || now - heartAt < 1000) return
         heartAt = now
         heart[now - origin] = status.heartRate
+        if (heartFrom == null) heartFrom = Trace.PM5
     }
 
     /** Several packets describe one stroke. */
@@ -271,7 +275,7 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
     }
 
     /** The course of the workout so far. */
-    fun trace() = Trace(heart.toMap(), strokes.toList())
+    fun trace() = Trace(heart.toMap(), strokes.toList(), heartFrom)
 
     fun tick(now: Long) {
         val last = lastTick

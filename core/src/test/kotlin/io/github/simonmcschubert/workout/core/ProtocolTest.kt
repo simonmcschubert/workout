@@ -60,6 +60,25 @@ class ProtocolTest {
     }
 
     @Test
+    fun `a strap is named without its serial number`() {
+        val names = mapOf(
+            "Polar H10 0A1B2C3D" to "Polar H10",
+            "Polar H9 ABCDEFAB" to "Polar H9",
+            "TICKR 1A2B" to "TICKR",
+            "TICKR ABCD" to "TICKR",
+            "HRM-Pro:123456" to "HRM-Pro",
+            "Garmin HRM 600" to "Garmin HRM 600",
+            "Polar H10 0A1B2C3D " to "Polar H10",
+            "0A1B2C3D" to "",
+            "0A:1B:2C:3D:4E:5F" to "",
+            "Fake" to "Fake",
+            "Heart Rate Face" to "Heart Rate Face",
+            "" to "",
+        )
+        names.forEach { (name, short) -> assertEquals(short, HeartRate.nameWithoutSerial(name)) }
+    }
+
+    @Test
     fun `reads the results of an interval and of the workout`() {
         // interval 2: 240.0 s, 1093 m, 180 s of rest with 35 m
         val interval = "c05d00" + "b42a00" + "600900" + "450400" + "b400" + "2300" + "00" + "02"

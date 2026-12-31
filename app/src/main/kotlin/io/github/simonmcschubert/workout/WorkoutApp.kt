@@ -11,6 +11,7 @@ import io.github.simonmcschubert.workout.core.Workout
 import io.github.simonmcschubert.workout.core.replay
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,6 +42,9 @@ class WorkoutApp : Application() {
     val runner by lazy { Runner(this, scope) }
     val devices: DeviceSource by lazy { createDeviceSource(this, recorder, runner::receive) }
 
+    /** Done when older workouts have what [addTraces] adds. Before that they would go to Health Connect incomplete. */
+    private lateinit var ready: Job
+
     var screen by mutableStateOf<Screen>(Screen.Start)
 
     /**
@@ -56,14 +60,14 @@ class WorkoutApp : Application() {
         super.onCreate()
         // Whoever has already allowed Bluetooth knows the app.
         if (!store.guided && !mayUseBluetooth) screen = Screen.Guide()
-        scope.launch {
+        ready = scope.launch {
             store.recover()?.let { if (!runner.active) screen = Screen.Summary(it) }
             addTraces()
-            syncHealth()
         }
+        syncHealth()
     }
 
-    /** Reads the course of older workouts, and of one whose app was killed, from their raw data. */
+    /** Reads the course of older workouts, and of one whose app was killed, from their raw data, and who measured their heart rate. */
     suspend fun addTraces() = withContext(Dispatchers.IO) {
         for (workout in store.withoutTrace()) {
             if (recorder.name(workout.startedAt) == null) continue
@@ -74,11 +78,24 @@ class WorkoutApp : Application() {
                 Log.w("Workout", "raw data of ${workout.startedAt}", e)
             }
         }
+        for (workout in store.withoutHeartFrom()) {
+            if (recorder.name(workout.startedAt) == null) continue
+            try {
+                val from = replay(workout, Recording.parse(recorder.read(workout.startedAt).decodeToString())).second.heartFrom
+                if (from != null) store.heartFrom(workout.startedAt, from)
+            } catch (e: IOException) {
+                Log.w("Workout", "raw data of ${workout.startedAt}", e)
+            }
+        }
+        store.heartFromAdded = true
         recorder.pack()
     }
 
     fun syncHealth() {
-        scope.launch(Dispatchers.Default) { health.sync() }
+        scope.launch(Dispatchers.Default) {
+            ready.join()
+            health.sync()
+        }
     }
 
     /** Everywhere, also its raw data and what Health Connect got. */

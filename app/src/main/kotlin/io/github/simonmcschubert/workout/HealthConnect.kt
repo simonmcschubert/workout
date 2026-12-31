@@ -7,6 +7,7 @@ import android.health.connect.HealthConnectManager
 import android.health.connect.HealthPermissions
 import android.health.connect.InsertRecordsResponse
 import android.health.connect.RecordIdFilter
+import android.health.connect.datatypes.Device
 import android.health.connect.datatypes.DistanceRecord
 import android.health.connect.datatypes.ExerciseLap
 import android.health.connect.datatypes.ExerciseSegment
@@ -135,31 +136,40 @@ class HealthConnect(private val context: Context, private val store: Store) {
 
         val ALL: List<String> = PERMISSIONS.values.toList()
 
+        private val PM5: Device = Device.Builder().setManufacturer("Concept2").setModel("PM5").build()
+
+        /** See [Trace.heartFrom]. What the PM5 received came from a strap that it does not name. */
+        private fun heartDevice(from: String): Device =
+            if (from == Trace.PM5) PM5 else Device.Builder().setType(Device.DEVICE_TYPE_CHEST_STRAP).apply { if (from.isNotEmpty()) setModel(from) }.build()
+
         /** The same id again replaces a record instead of adding one. */
         private fun id(startedAt: Long, type: Class<out Record>) = "workout-$startedAt-${type.simpleName}"
 
         /**
          * Meters, calories, power and speed are those of the rounds without the rests,
          * as on the PM5. The heart rate is complete, from the tap on Start to the last
-         * reading after the end.
+         * reading after the end. Each record names the device that measured it.
          */
         fun records(workout: Workout, trace: Trace, version: Long): List<Record> {
             fun time(ms: Long): Instant = Instant.ofEpochMilli(workout.startedAt + ms)
-            fun meta(type: Class<out Record>) = Metadata.Builder()
+            fun meta(type: Class<out Record>, device: Device? = PM5.takeIf { workout.pm5 }, typed: Boolean = false) = Metadata.Builder()
                 .setClientRecordId(id(workout.startedAt, type)).setClientRecordVersion(version)
-                .setRecordingMethod(Metadata.RECORDING_METHOD_ACTIVELY_RECORDED).build()
+                .setRecordingMethod(if (typed) Metadata.RECORDING_METHOD_MANUAL_ENTRY else Metadata.RECORDING_METHOD_ACTIVELY_RECORDED)
+                .apply { if (device != null) setDevice(device) }.build()
 
             val heart = trace.heart.filterValues { it in 1..300 }.toSortedMap()
             return buildList {
                 if (heart.isNotEmpty()) {
                     val samples = heart.map { (ms, bpm) -> HeartRateRecord.HeartRateSample(bpm.toLong(), time(ms)) }
-                    add(HeartRateRecord.Builder(meta(HeartRateRecord::class.java), time(heart.firstKey()), time(heart.lastKey() + 1), samples).build())
+                    add(HeartRateRecord.Builder(meta(HeartRateRecord::class.java, trace.heartFrom?.let(::heartDevice)), time(heart.firstKey()), time(heart.lastKey() + 1), samples).build())
                 }
                 val begin = workout.beginMs ?: return@buildList
                 val end = workout.endMs?.takeIf { it > begin } ?: return@buildList
                 add(session(workout, trace, begin, end, meta(ExerciseSessionRecord::class.java), ::time))
                 workout.meters?.takeIf { it > 0 }?.let {
-                    add(DistanceRecord.Builder(meta(DistanceRecord::class.java), time(begin), time(end), Length.fromMeters(it.toDouble())).build())
+                    val typed = workout.corrected != null
+                    val meta = if (typed) meta(DistanceRecord::class.java, null, true) else meta(DistanceRecord::class.java)
+                    add(DistanceRecord.Builder(meta, time(begin), time(end), Length.fromMeters(it.toDouble())).build())
                 }
                 workout.totals?.kcal?.takeIf { it > 0 }?.let {
                     // Health Connect counts in small calories.

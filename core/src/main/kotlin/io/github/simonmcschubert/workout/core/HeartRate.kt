@@ -20,5 +20,12 @@ data class HeartRate(
                 contact = if (flags and 0x04 != 0) flags and 0x02 != 0 else null,
             )
         }
+
+        /** "Polar H10" for "Polar H10 1A2B3C4D": without the serial number that many straps have in their name. Empty if nothing else is left. */
+        fun nameWithoutSerial(name: String): String = name.trim().replace(ADDRESS, "").replace(SERIAL, "").trim()
+
+        private val ADDRESS = Regex("([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}")
+
+        private val SERIAL = Regex("(^|[ :_-]+)([0-9A-Fa-f]{8}|[0-9A-F]{4,}|(?=[A-Fa-f]*[0-9])[0-9A-Fa-f]{4,})$")
     }
 }

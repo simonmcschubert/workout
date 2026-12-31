@@ -11,6 +11,10 @@
   settings.
 - **Health Connect gets the PM5's numbers:** distance, calories, power and speed
   without the rests. The heart rate is complete.
+- **Every value in Health Connect names its device:** the PM5, or the strap by its name
+  without the serial number. Other apps can then tell it from a watch that recorded the
+  same row. If only the PM5 received the heart rate, it is the PM5's, because that does not
+  say which strap it was. A corrected distance counts as typed in.
 - **Health apps show the title of a workout, not its type,** so the title begins with
   "Rowing". As long as Health Connect is off, the summary says so.
 - **The app sets the workout on the PM5,** which then leads: it starts with the
@@ -61,7 +65,8 @@
   battery would take it. The next start shows what was saved.
 - **Raw packets of all workouts are kept,** compressed. A mistake in the decoding can
   then be fixed and checked against the same recording, and a later version can
-  read more from it: `replay` does so for workouts without a heart rate curve.
+  read more from it: `replay` does so for workouts without a heart rate curve, or that
+  don't know which device measured it.
 - **The phone's own condensed font** for the numbers. Nothing to bundle, and the
   digits fill the width.
 - **A tap before the first connection.** In a gym there are several monitors and
