@@ -163,7 +163,10 @@ class HealthConnect(private val context: Context, private val store: Store) {
             }
         }
 
-        /** With a lap for each round, and rowing and rest as segments. */
+        /**
+         * With a lap for each round, and rowing and rest as segments. The title names the sport,
+         * because health apps show it instead of the type.
+         */
         private fun session(workout: Workout, trace: Trace, begin: Long, end: Long, meta: Metadata, time: (Long) -> Instant): ExerciseSessionRecord {
             val laps = mutableListOf<ExerciseLap>()
             val segments = mutableListOf<ExerciseSegment>()
@@ -186,7 +189,7 @@ class HealthConnect(private val context: Context, private val store: Store) {
                 workout.totals?.restMeters?.takeIf { it > 0 }?.let { "$it m in the rests" },
             )
             return ExerciseSessionRecord.Builder(meta, time(begin), time(end), ExerciseSessionType.EXERCISE_SESSION_TYPE_ROWING_MACHINE)
-                .setTitle(workout.plan.title).setNotes(facts.joinToString()).setLaps(laps).setSegments(segments).build()
+                .setTitle("Rowing: ${workout.plan.title}").setNotes(facts.joinToString()).setLaps(laps).setSegments(segments).build()
         }
     }
 }

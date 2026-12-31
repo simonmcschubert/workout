@@ -80,7 +80,7 @@ private enum class Open { MENU, DISTANCE, RAW_DATA, DELETE }
 
 /** One workout, right after rowing or opened from the history. */
 @Composable
-fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, unit: SpeedUnit, onRawData: (() -> Unit)?, fromHistory: Boolean, onClose: () -> Unit) {
+fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, unit: SpeedUnit, onRawData: (() -> Unit)?, onHealth: () -> Unit, fromHistory: Boolean, onClose: () -> Unit) {
     var open by remember { mutableStateOf<Open?>(null) }
     val entry = workout.logEntry()
     val trace by remember(workout.startedAt) { app.store.trace(workout.startedAt) }.collectAsState(null)
@@ -121,6 +121,10 @@ fun SummaryScreen(app: WorkoutApp, workout: Workout, zones: Zones, unit: SpeedUn
             Fact(workout.paceMs?.let { unit.show(it) } ?: "–", unit.label)
             Fact(workout.beats.averageBpm?.toString() ?: "–", "avg bpm")
             Fact(workout.beats.maxBpm?.toString() ?: "–", "max bpm")
+        }
+        // Otherwise nobody notices that the row is missing in the health app.
+        if (app.health.available && (app.health.state == HealthConnect.State.OFF || app.health.state == HealthConnect.State.FAILED)) {
+            Box(Modifier.padding(top = 28.dp)) { Group({ HealthLink(app.health.state, onHealth) }) }
         }
         trace?.let { HeartCurve(workout, it, zones) }
         if (workout.rounds.size > 1) {

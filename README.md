@@ -39,10 +39,10 @@ on a real PM5.
   it is still there. It is not part of the backup.
 
 **Health Connect** is the place on the phone where Android's health apps share data.
-Turn it on in Settings > Health Connect. Each workout then goes there with its
-rounds and rests, the full heart rate, distance, calories, power and speed, also
-the workouts whose raw data the phone still has. Corrected and deleted workouts
-change there too.
+Turn it on in Settings > Health Connect, or in the summary after a row. Each workout
+then goes there as "Rowing: 4 × 4 min", with its rounds and rests, the full heart rate,
+distance, calories, power and speed, also the workouts whose raw data the phone still
+has. Corrected and deleted workouts change there too.
 The app only writes; it cannot read your health data.
 
 ## Requirements
