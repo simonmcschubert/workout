@@ -245,33 +245,51 @@ class SessionTest {
         assertEquals(workout.rounds[0].at!!.toDouble(), again.rounds[0].at!!.toDouble(), 200.0)
     }
 
+    /** Every order of [items]. */
+    private fun <T> orders(items: List<T>): List<List<T>> =
+        if (items.isEmpty()) listOf(emptyList()) else items.flatMap { first -> orders(items - first).map { listOf(first) + it } }
+
     @Test
-    fun `the last heart rate of the workout before does not replace the summary`() {
-        // The summary comes after the final status or just before it, and the other one before or after it.
-        for (late in listOf(true, false)) for (otherFirst in listOf(true, false)) {
-            val sim = Sim(v4)
-            sim.run(3000 + 60_000)
-            val packets = sim.pm5.receive(Csafe.TERMINATE).second
-            val summary = EndSummary.parse(sim.pm5.lastSummary)!!
-            fun other() {
-                sim.session.receive(Signal.End(summary.copy(logged = summary.logged - 1, distanceDm = 40_000, strokeRate = 18)), sim.now)
-                sim.session.receive(Signal.EndMore(EndExtra(summary.logged - 1, 1, 1, 1)), sim.now)
+    fun `the summary counts in whatever order it comes, also next to the one of the workout before`() {
+        for (plan in listOf(v4, Plan("free"), Plan("a", 1, 240))) for (gap in listOf(0L, 40L, 100L, 300L)) {
+            for (order in orders(listOf("status", "own", "own more", "other", "other more"))) {
+                val sim = Sim(plan)
+                sim.run(3000 + 60_000)
+                val packets = sim.pm5.receive(Csafe.TERMINATE).second
+                val own = EndSummary.parse(sim.pm5.lastSummary)!!
+                val more = EndExtra.parse(packets.last { it.first == Pm5.SUMMARY_MORE }.second)!!
+                for (packet in order) {
+                    when (packet) {
+                        "status" -> sim.deliver(sim.pm5.status())
+                        "own" -> sim.session.receive(Signal.End(own), sim.now)
+                        "own more" -> sim.session.receive(Signal.EndMore(more), sim.now)
+                        "other" -> sim.session.receive(Signal.End(own.copy(logged = own.logged - 1, distanceDm = 40_000, strokeRate = 18)), sim.now)
+                        "other more" -> sim.session.receive(Signal.EndMore(EndExtra(own.logged - 1, 1, 1, 1)), sim.now)
+                    }
+                    val until = sim.now + gap
+                    while (sim.now < until) {
+                        sim.now += 20
+                        if (sim.now % 100 == 0L) sim.session.tick(sim.now)
+                    }
+                }
+                val workout = if (sim.session.stage == Live.Stage.DONE) sim.session.workout()!! else sim.finish()
+                val case = "${plan.id}, $gap ms, $order"
+                assertEquals(case, sim.pm5.meters, workout.meters!!.toDouble(), 1.0)
+                assertEquals(case, own.strokeRate, workout.totals!!.strokeRate)
+                assertEquals(case, more.kcal, workout.totals.kcal)
+                assertEquals(case, more.watts, workout.totals.watts)
             }
-            // The second half of its own gets lost.
-            fun own() = sim.deliver(packets.filter { it.first == Pm5.SUMMARY })
-            fun status() = sim.deliver(packets.filter { it.first == Pm5.GENERAL_STATUS }.ifEmpty { sim.pm5.status() })
-            if (late) status()
-            if (otherFirst) other()
-            own()
-            sim.now += 10
-            if (!late) status()
-            assertEquals(Live.Stage.ENDING, sim.session.stage)
-            if (!otherFirst) other()
-            val workout = sim.finish()
-            assertEquals(sim.pm5.meters, workout.meters!!.toDouble(), 1.0)
-            assertEquals(summary.strokeRate, workout.totals!!.strokeRate)
-            assertNull(workout.totals.kcal)
         }
+    }
+
+    @Test
+    fun `the second half of the summary counts when the first one gets lost until the PM5 repeats it`() {
+        val sim = Sim(v4)
+        sim.run(3000 + 60_000)
+        sim.deliver(sim.pm5.receive(Csafe.TERMINATE).second.filter { it.first != Pm5.SUMMARY } + sim.pm5.status())
+        assertNull(sim.finish().totals)
+        sim.session.receive(Signal.parse(Pm5.SUMMARY, sim.pm5.lastSummary)!!, sim.now + 60_000)
+        assertTrue(sim.session.workout()!!.totals!!.kcal != null)
     }
 
     @Test
