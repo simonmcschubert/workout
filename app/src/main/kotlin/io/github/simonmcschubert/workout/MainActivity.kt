@@ -125,7 +125,9 @@ class MainActivity : ComponentActivity() {
             Box(Modifier.weight(1f)) {
                 AnimatedContent(if (live) Screen.Live else app.screen, transitionSpec = { change(initialState, targetState) }) { screen ->
                     when (screen) {
-                        Screen.Live -> LiveScreen(lastKnown(run.takeIf { live }) ?: run, settings.zones, settings.unit, app.runner::stop)
+                        Screen.Live -> LiveScreen(
+                            lastKnown(run.takeIf { live }) ?: run, settings.zones, settings.unit, app.runner::stop, app.runner::startAlone,
+                        )
                         Screen.Start -> StartScreen(app, allowed, allow())
                         Screen.History -> HistoryScreen(
                             workouts, settings.unit, history, { app.screen = Screen.Summary(it.startedAt, fromHistory = true) }, { app.screen = Screen.Start },

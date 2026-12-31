@@ -185,6 +185,38 @@ class SessionTest {
     }
 
     @Test
+    fun `a recording with a silent PM5 and a repeated stop gives the same workout again`() {
+        val sim = Sim(v4)
+        val recording = mutableListOf<Entry>(Entry.Note(1000, "app", Recording.TAKEN))
+        sim.recording = recording
+        fun at() = sim.now - sim.origin
+        sim.run(3000 + 60_000)
+        // Silent over the change to the rest and back: only the note tells.
+        recording += Entry.Note(at(), "pm5", "silent for 10 s")
+        sim.connect(false)
+        sim.run(400_000)
+        recording += Entry.Note(at(), "pm5", Recording.CONNECTED)
+        sim.connect(true)
+        sim.run(60_000)
+        // The connection is dead, so the app sends the stop again and again.
+        recording += Entry.Packet(at(), "app", "0021", Csafe.TERMINATE.toHex())
+        sim.session.stop(sim.now)
+        sim.connected = false
+        repeat(3) {
+            sim.run(2000)
+            recording += Entry.Packet(at(), "app", "0021", Csafe.TERMINATE.toHex())
+        }
+        sim.connected = true
+        sim.deliver(sim.pm5.receive(Csafe.TERMINATE).second)
+        val workout = sim.finish()
+        assertEquals(sim.pm5.meters.toInt(), workout.meters)
+        val (again, trace) = replay(workout.copy(splits = emptyList(), totals = null), recording)
+        assertEquals(workout.splits, again.splits)
+        assertEquals(workout.totals, again.totals)
+        assertEquals(sim.session.trace(), trace)
+    }
+
+    @Test
     fun `sounds come with the rounds`() {
         val sim = Sim(v4)
         sim.finish()
@@ -280,7 +312,113 @@ class SessionTest {
         assertEquals(List(4) { 240_000L }, workout.rounds.map { it.ms })
         assertEquals(1000.0, workout.meters!!.toDouble(), 2.0)
         assertTrue(workout.gaps)
-        assertEquals(1503.0, sim.seconds, 1.0)
+        // The end of the plan, and the time the PM5 gets to come back.
+        assertEquals(1503.0 + 20, sim.seconds, 1.0)
+    }
+
+    @Test
+    fun `a connection dropped over the finish still gets the distance`() {
+        for (plan in listOf(v4, Plan.BUILT_IN[2])) for (restarts in listOf(true, false)) for (noticed in listOf(true, false)) {
+            val sim = Sim(plan, pm5 = FakePm5(restarts = restarts))
+            sim.run(3000 + plan.totalS!! * 1000L - 4000)
+            if (noticed) sim.connect(false) else sim.connected = false
+            sim.run(12_000)
+            assertEquals(Live.Stage.ENDING, sim.session.stage)
+            assertTrue(sim.live.lost)
+            sim.connect(true)
+            val workout = sim.finish()
+            assertEquals(sim.pm5.meters, workout.meters!!.toDouble(), 1.0)
+            assertFalse(workout.gaps)
+            assertEquals(3.0 + plan.totalS!! + 8 + 3, sim.seconds, 1.0)
+        }
+    }
+
+    @Test
+    fun `a PM5 that stays away at the finish is waited for only a moment, and the distance is marked`() {
+        for (noticed in listOf(true, false)) {
+            val sim = Sim(v4)
+            sim.run(3000 + 1_500_000 - 4000)
+            if (noticed) sim.connect(false) else sim.connected = false
+            assertTrue(sim.finish().gaps)
+            assertEquals(1523.0, sim.seconds, 6.0)
+        }
+        val sim = Sim(v4)
+        sim.run(3000 + 1_500_000 - 4000)
+        sim.connect(false)
+        sim.run(8000)
+        sim.session.stop(sim.now)
+        assertEquals(Live.Stage.DONE, sim.session.stage)
+        assertTrue(sim.session.workout()!!.gaps)
+    }
+
+    @Test
+    fun `stopped while the PM5 is away, it ends when it is back`() {
+        val sim = Sim(Plan.BUILT_IN[3])
+        sim.run(3000 + 600_000)
+        sim.connect(false)
+        sim.run(2000)
+        sim.session.stop(sim.now)
+        sim.run(6000)
+        assertEquals(602_000.0, sim.live.clockMs.toDouble(), 500.0)
+        sim.connect(true)
+        sim.run(500)
+        sim.deliver(sim.pm5.receive(Csafe.TERMINATE).second)
+        val workout = sim.finish()
+        assertEquals(sim.pm5.meters, workout.meters!!.toDouble(), 1.0)
+        assertFalse(workout.gaps)
+    }
+
+    @Test
+    fun `the summary counts even when it is the first thing heard after a dropout`() {
+        for (gone in listOf(6000L, 600L)) {
+            val sim = Sim(v4)
+            sim.run(3000 + 60_000)
+            sim.connect(false)
+            sim.run(500)
+            sim.session.stop(sim.now)
+            sim.run(gone)
+            sim.connected = true
+            sim.session.receive(Signal.Monitor(true), sim.now)
+            sim.deliver(sim.pm5.receive(Csafe.TERMINATE).second.filter { it.first == Pm5.SUMMARY })
+            val workout = sim.session.apply { tick(sim.now) }.workout()!!
+            assertEquals(sim.pm5.meters, workout.meters!!.toDouble(), 1.0)
+            assertFalse(workout.gaps)
+        }
+    }
+
+    @Test
+    fun `stopped while the PM5 is away and goes on into the rest, its meters there do not count`() {
+        for (terminated in listOf(true, false)) {
+            val sim = Sim(v4)
+            sim.run(3000 + 239_000)
+            sim.connect(false)
+            sim.run(500)
+            sim.session.stop(sim.now)
+            sim.run(16_000)
+            sim.connect(true)
+            sim.run(500)
+            if (terminated) sim.deliver(sim.pm5.receive(Csafe.TERMINATE).second)
+            val workout = sim.finish()
+            assertEquals(if (terminated) 1000.0 else 995.0, workout.meters!!.toDouble(), 1.0)
+            assertEquals(!terminated, workout.gaps)
+        }
+    }
+
+    @Test
+    fun `an impossible jump at the end does not count as meters`() {
+        val sim = Sim(v4)
+        sim.run(3000 + 1_500_000 - 4000)
+        sim.connect(false)
+        sim.run(12_000)
+        // As if the PM5 now showed the total instead of the last round.
+        val total = sim.pm5.status().first { it.first == Pm5.GENERAL_STATUS }.second
+        total[3] = (40_000 and 0xFF).toByte()
+        total[4] = (40_000 shr 8).toByte()
+        sim.session.receive(Signal.Monitor(true), sim.now)
+        sim.session.receive(Signal.parse(Pm5.GENERAL_STATUS, total)!!, sim.now)
+        val workout = sim.finish()
+        assertTrue(workout.gaps)
+        assertTrue("${workout.meters}", workout.meters!! in 2990..4000)
     }
 
     @Test

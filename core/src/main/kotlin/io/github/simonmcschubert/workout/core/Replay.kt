@@ -27,7 +27,10 @@ fun replay(workout: Workout, recording: List<Entry>): Pair<Workout, Trace> {
                 if (entry.breaksOff) session.receive(Signal.Monitor(false), entry.atMs)
             }
             is Entry.Packet -> when {
-                entry.source == "app" -> if (entry.hex == terminate && entry.atMs > (ready?.atMs ?: 0)) session.stop(entry.atMs)
+                entry.source == "app" -> if (entry.hex == terminate && entry.atMs > (ready?.atMs ?: 0)) {
+                    // The app repeats it until the PM5 answers.
+                    if (session.stage != Live.Stage.ENDING) session.stop(entry.atMs)
+                }
                 else -> entry.signal()?.let { session.receive(it, entry.atMs) }
             }
         }
@@ -37,7 +40,7 @@ fun replay(workout: Workout, recording: List<Entry>): Pair<Workout, Trace> {
     return workout.withDetailsOf(found) to session.trace()
 }
 
-private val Entry.Note.breaksOff get() = text.startsWith("disconnected") || text.startsWith("no answer")
+private val Entry.Note.breaksOff get() = listOf("disconnected", "no answer", "silent").any(text::startsWith)
 
 private fun Entry.Packet.signal(): Signal? {
     val bytes = hex.hexToBytes()

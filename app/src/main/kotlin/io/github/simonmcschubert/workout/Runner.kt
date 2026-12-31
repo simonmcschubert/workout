@@ -18,14 +18,17 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface Run {
     data object Idle : Run
 
-    /** The PM5 is getting the plan. */
-    data class Preparing(val plan: Plan) : Run
+    /** The PM5 is getting the plan, or has to come back first when [waiting]. */
+    data class Preparing(val plan: Plan, val waiting: Boolean = false) : Run
     data class Running(val plan: Plan, val live: Live) : Run
 }
 
@@ -40,7 +43,7 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
     val active: Boolean get() = _run.value != Run.Idle
 
     /** Whether a workout still needs the devices. */
-    val listening: Boolean get() = active || after?.isActive == true
+    val listening: Boolean get() = active || after?.isActive == true || ending?.isActive == true
 
     private val cues by lazy { Cues(app) }
     private var session: Session? = null
@@ -50,6 +53,12 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
     private var job: Job? = null
     private var after: Job? = null
 
+    /** The rower does not want to wait for the PM5. */
+    private val alone = MutableStateFlow(false)
+
+    /** Tells the PM5 that the workout is over. */
+    private var ending: Job? = null
+
     fun start(plan: Plan) {
         if (active) return
         _run.value = Run.Preparing(plan)
@@ -57,6 +66,8 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
         after = null
         session = null
         early.clear()
+        alone.value = false
+        ending?.cancel()
         val startedAt = System.currentTimeMillis()
         val origin = SystemClock.elapsedRealtime()
         app.recorder.start(startedAt)
@@ -67,16 +78,45 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
             val session = Session(plan, prepare(plan), startedAt, SystemClock.elapsedRealtime(), origin)
             early.forEach { (signal, at) -> session.receive(signal, at) }
             this@Runner.session = session
+            // It may have dropped out since it took the plan.
+            session.receive(Signal.Monitor(pm5Connected), SystemClock.elapsedRealtime())
             loop(plan, session)
             end(session)
         }
     }
 
+    private val pm5Connected get() = app.devices.state.value.connected(Kind.PM5)
+
     private suspend fun prepare(plan: Plan): Mode {
-        if (!app.devices.state.value.connected(Kind.PM5)) return Mode.ALONE
-        val taken = app.devices.setUp(plan)
-        app.recorder.note("app", if (taken) Recording.TAKEN else Recording.REFUSED)
-        return if (taken) Mode.PM5_LEADS else Mode.APP_LEADS
+        while (waitForPm5(plan)) {
+            val link = app.devices.state.value.links[Kind.PM5]
+            val taken = app.devices.setUp(plan)
+            // Every connection has its own object. Another one means that it dropped out meanwhile, so try again.
+            if (taken || pm5Connected && app.devices.state.value.links[Kind.PM5] === link) {
+                app.recorder.note("app", if (taken) Recording.TAKEN else Recording.REFUSED)
+                return if (taken) Mode.PM5_LEADS else Mode.APP_LEADS
+            }
+            app.recorder.note("app", "the PM5 dropped out while getting the workout")
+        }
+        return Mode.ALONE
+    }
+
+    /** False when there is no PM5, or the rower starts without it. */
+    private suspend fun waitForPm5(plan: Plan): Boolean {
+        if (!app.devices.state.value.expectsPm5) return false
+        if (!pm5Connected || app.devices.status == null) _run.value = Run.Preparing(plan, waiting = true)
+        pm5 { it.connected(Kind.PM5) }
+        // Connected but silent: the link notices that and connects again.
+        withTimeoutOrNull(STATUS_MS) { pm5 { it.general != null } }
+        _run.value = Run.Preparing(plan)
+        return !alone.value
+    }
+
+    private suspend fun pm5(reached: (DevicesState) -> Boolean) =
+        combine(app.devices.state, alone) { devices, alone -> alone || reached(devices) }.first { it }
+
+    fun startAlone() {
+        alone.value = true
     }
 
     private suspend fun loop(plan: Plan, session: Session) {
@@ -99,7 +139,10 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
         val workout = session?.workout()
         // Taken here on the main thread, because the heart rate goes on.
         val trace = session?.trace()
-        if (workout != null && trace != null) withContext(Dispatchers.IO) { app.store.save(workout, trace) }
+        if (workout != null && trace != null) withContext(Dispatchers.IO) {
+            app.store.save(workout, trace)
+            app.recorder.sync()
+        }
         app.screen = if (workout != null) Screen.Summary(workout.startedAt) else Screen.Start
         if (workout != null) {
             after = scope.launch { listen(session) }
@@ -134,19 +177,36 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
         app.releaseDevices()
     }
 
-    private suspend fun save(workout: Workout, finished: Boolean) =
-        withContext(Dispatchers.IO) { app.store.save(workout, finished) }
+    private suspend fun save(workout: Workout, finished: Boolean) = withContext(Dispatchers.IO) {
+        app.store.save(workout, finished)
+        app.recorder.sync()
+    }
 
-    /** Ends the workout on the PM5 as well. */
+    /** Ends the workout on the PM5 as well, at once or when it is back. */
     fun stop() {
         val session = session
         if (session == null) {
             job?.cancel()
             scope.launch { end(null) }
+            if (pm5Connected) terminate()
         } else {
+            // When it is ending already, the PM5 knows.
+            if (session.stage != Live.Stage.ENDING && (pm5Connected || session.mode != Mode.ALONE)) terminate()
             session.stop(SystemClock.elapsedRealtime())
         }
-        if (app.devices.state.value.connected(Kind.PM5)) scope.launch { app.devices.send(Csafe.TERMINATE) }
+    }
+
+    /** Tries again until the PM5 answers or shows the end: the connection may be dead. Not for long, someone may row without the app. */
+    private fun terminate() {
+        ending?.cancel()
+        ending = scope.launch {
+            withTimeoutOrNull(TERMINATE_MS) {
+                do {
+                    app.devices.state.first { it.connected(Kind.PM5) }
+                    val answer = app.devices.send(Csafe.TERMINATE)
+                } while (answer == null && app.devices.status?.let { it.waiting || it.ended } != true)
+            }
+        }.also { it.invokeOnCompletion { app.releaseDevices() } }
     }
 
     /** Called from any thread. */
@@ -164,7 +224,11 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
         /** The PM5 adds the recovery heart rate after one minute. */
         const val AFTER_MS = 75_000L
 
-        /** A crash loses this much at most. */
+        /** Enough to notice a silent PM5 and connect again. */
+        const val STATUS_MS = 20_000L
+        const val TERMINATE_MS = 60_000L
+
+        /** A crash or an empty battery loses about this much at most. */
         const val SAVE_MS = 2000L
     }
 }

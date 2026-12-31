@@ -18,6 +18,14 @@
   through the rounds by its own clock and finds the PM5's round again
   afterwards. If the PM5 does not take a workout, the app counts the rounds and
   the PM5 only measures, in Just Row.
+- **A PM5 that is gone for a moment is waited for.** Before the start until it is
+  back, or until the rower starts without it. At the finish up to 20 seconds,
+  because only the PM5 knows the last meters. If it stays away, the distance is
+  marked. If the row was stopped meanwhile, the PM5 is told once it is back, and
+  counts until then.
+- **After a dropout the app looks for the device all the time for 30 seconds,** then
+  now and then, to save power. A connection without data is stuck: after 10
+  seconds (PM5) or 30 (strap) the app hangs up and connects again.
 - **The PM5's results win** over meters added up from the status packets. Meters
   rowed in a rest are left out, as on the PM5. If meters may be missing, the
   summary says so.
@@ -45,6 +53,9 @@
   averages from the average pace, as on the PM5.
 - **Workouts are stored as JSON in the database,** the same as in the backup. A
   new field needs a default value, but no migration.
+- **Saved every two seconds while rowing,** all the way onto the storage chip.
+  Android's default keeps new data in memory for some seconds, where an empty
+  battery would take it. The next start shows what was saved.
 - **Raw packets of all workouts are kept,** compressed. A mistake in the decoding can
   then be fixed and checked against the same recording, and a later version can
   read more from it: `replay` does so for workouts without a heart rate curve.

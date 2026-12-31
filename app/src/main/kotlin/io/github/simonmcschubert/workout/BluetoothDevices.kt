@@ -130,6 +130,8 @@ class BluetoothDevices(
         val name = nameOf(device)
         val link = GattLink(
             context, handler, device,
+            // The PM5 sends four times a second, a strap once, but perhaps only while it is worn.
+            silenceMs = if (kind == Kind.PM5) 10_000 else 30_000,
             wanted = { if (kind == Kind.PM5) isWanted(it) else it.uuid == UUID.fromString(HeartRate.MEASUREMENT) },
             listener = object : GattLink.Listener {
                 override fun onLink(connected: Boolean) {
