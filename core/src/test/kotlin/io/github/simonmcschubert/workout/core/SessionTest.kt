@@ -377,6 +377,88 @@ class SessionTest {
         assertTrue(sim.finish().gaps)
     }
 
+    /** Status packets of a PM5 in Just Row at 4 m a second, one after the other. */
+    private fun Session.justRow(from: Long, to: Long, state: Int = 1, began: Long = 0) {
+        for (at in from..to step 250) {
+            tick(at)
+            val ms = if (state == 0) 0 else at - began
+            receive(Signal.General(GeneralStatus(ms, (ms / 25).toInt(), 1, 0, state, 1, 0, 120)), at)
+        }
+    }
+
+    private fun Session.summary(at: Long, logged: Long, meters: Int, rate: Int, recovery: Int? = null) {
+        receive(Signal.End(EndSummary(logged, meters * 10, 1, rate, 120, recovery)), at)
+        receive(Signal.EndMore(EndExtra(logged, rate, 198, 0)), at)
+    }
+
+    @Test
+    fun `late status packets do not let in the summary of the workout before when only the app leads`() {
+        val session = Session(Plan("a", 1, 40), Mode.APP_LEADS, 0, 0)
+        session.justRow(0, 38_250)
+        for (at in 38_300L..40_300 step 100) session.tick(at)
+        assertEquals(Live.Stage.ENDING, session.stage)
+        session.justRow(40_500, 41_000)
+        session.summary(41_050, 1, 500, 18, 95)
+        session.justRow(41_250, 44_000)
+        val workout = session.workout()!!
+        assertEquals(152, workout.meters)
+        assertTrue(workout.gaps)
+    }
+
+    @Test
+    fun `the row of someone else right after the end does not count when only the app leads`() {
+        val session = Session(Plan("a", 1, 40), Mode.APP_LEADS, 0, 0)
+        session.justRow(0, 41_000)
+        session.justRow(41_250, 42_250, state = 11, began = 250)
+        session.summary(41_550, 2, 165, 26)
+        // It ends only after all of these.
+        session.justRow(42_500, 42_750, state = 0)
+        for (at in 42_800L..43_400 step 100) session.tick(at)
+        assertEquals(Live.Stage.DONE, session.stage)
+        session.justRow(43_500, 83_250, began = 43_250)
+        session.justRow(83_500, 84_000, state = 11, began = 43_250)
+        session.summary(84_100, 3, 161, 18)
+        assertEquals(26, session.workout()!!.totals!!.strokeRate)
+        session.summary(101_550, 2, 165, 26, recovery = 90)
+        assertEquals(90, session.workout()!!.totals!!.recoveryBpm)
+    }
+
+    @Test
+    fun `the first half of the summary counts when it comes after someone else has begun to row`() {
+        val session = Session(Plan("free"), Mode.PM5_LEADS, 0, 0)
+        session.justRow(0, 40_000)
+        session.justRow(40_250, 40_250, state = 11)
+        session.receive(Signal.EndMore(EndExtra(2, 10, 198, 0)), 40_300)
+        session.justRow(40_500, 45_000, state = 11, began = 250)
+        session.justRow(45_250, 49_750, state = 0)
+        session.justRow(50_000, 100_000, began = 50_000)
+        session.receive(Signal.End(EndSummary(2, 1610, 1, 26, 120, 90)), 100_100)
+        assertEquals(Totals(26, 120, 10, 198, 0, 90), session.workout()!!.totals)
+    }
+
+    @Test
+    fun `a dropout just before the stop is marked when only the app leads`() {
+        val session = Session(Plan("free"), Mode.APP_LEADS, 0, 0)
+        session.justRow(0, 38_750)
+        session.stop(40_000)
+        session.receive(Signal.Monitor(false), 41_500)
+        for (at in 41_500L..61_000 step 100) session.tick(at)
+        assertEquals(Live.Stage.DONE, session.stage)
+        assertTrue(session.workout()!!.gaps)
+    }
+
+    @Test
+    fun `the summary of the workout before is no sign that the PM5 is done`() {
+        val session = Session(Plan("free"), Mode.PM5_LEADS, 0, 0)
+        session.justRow(0, 30_750)
+        session.summary(30_860, 1, 187, 18, 95)
+        for (at in 30_900L..32_200 step 100) session.tick(at)
+        session.stop(32_293)
+        for (at in 32_300L..60_000 step 100) session.tick(at)
+        assertEquals(Live.Stage.DONE, session.stage)
+        assertTrue(session.workout()!!.gaps)
+    }
+
     @Test
     fun `a summary counts although the PM5 also measured the rest, but not one of a later workout`() {
         val sim = Sim(Plan("a", 2, 20, 20), mode = Mode.APP_LEADS, onPm5 = Plan("free"))

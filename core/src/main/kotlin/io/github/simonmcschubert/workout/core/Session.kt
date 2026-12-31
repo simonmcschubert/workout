@@ -106,7 +106,12 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
     private val countdownEnd = now + COUNTDOWN_MS
     private var lastTick = now
     private var endingSince = 0L
-    private var heardAtEnd = false
+
+    /** Whether the PM5 was heard without a pause until the end, so that its status holds all meters. */
+    private var heardToEnd = false
+
+    /** How long the PM5 was silent in all, when it was longer than usual. */
+    private var missedMs = 0L
 
     /** When the PM5 got its moment to send the results: at the end, or once it is back. */
     private var resultsSince = 0L
@@ -216,18 +221,26 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
             is Signal.Strap -> strap(signal.rate, now)
             is Signal.Additional -> heart(signal.status, now)
             // The first one may come late too, when the connection broke at the end.
-            is Signal.End -> if (mayBeOwn(signal.summary.logged)) summary(signal.summary.logged, now).first = signal.summary
+            is Signal.End -> if (mayBeOwn(signal.summary.logged, signal.summary)) summary(signal.summary.logged, now).first = signal.summary
             is Signal.EndMore -> if (mayBeOwn(signal.summary.logged)) summary(signal.summary.logged, now).more = signal.summary
-            is Signal.General -> signal.status.let {
-                if (it.ended || it.waiting) over = true
-                if (it.working && (settled || over)) rowingAgain = true
-            }
+            is Signal.General -> watch(signal.status)
             else -> Unit
         }
     }
 
-    /** Someone may row on without the app. That workout ends later, so only what belongs to the summary here counts. */
-    private fun mayBeOwn(logged: Long): Boolean = mode != Mode.ALONE && (!rowingAgain || ownEnd?.first?.logged == logged)
+    /** Notices when someone rows on without the app. */
+    private fun watch(status: GeneralStatus) {
+        if (status.ended || status.waiting) over = true
+        if (status.working && over) rowingAgain = true
+    }
+
+    /** Once someone rows on without the app, only what belongs to the summary here counts, or fits when there is none. */
+    private fun mayBeOwn(logged: Long, summary: EndSummary? = null): Boolean {
+        if (mode == Mode.ALONE) return false
+        if (!rowingAgain) return true
+        val known = if (end == null) summaries.keys.maxOrNull() else ownEnd?.first?.logged
+        return if (known != null) logged == known else summary != null && abs(summary.distanceDm - measuredDm()) <= roomDm()
+    }
 
     private fun strap(rate: HeartRate, now: Long) {
         if (rate.contact == false || rate.bpm <= 0) return
@@ -316,7 +329,8 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
         // A free row has no planned end, so it cannot be cut short.
         if (!completed && phase.work && phase.ms != null) stoppedIn = phase.round
         endingSince = now
-        heardAtEnd = heard(now)
+        // When the PM5 still has to answer, the first status after the end tells.
+        heardToEnd = plan.rounds > 1 && heard(now)
         resultsSince = now
         cues += Cue.CHANGE
         val results = mode == Mode.PM5_LEADS || mode == Mode.APP_LEADS && plan.rounds == 1 && connected
@@ -338,7 +352,7 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
         connected && general.let { it != null && it.at >= connectedAt && now - it.at <= QUIET_MS }
 
     /** Whether the PM5 still has to come back to tell the distance. */
-    private fun away(now: Long): Boolean = !heard(now) && !settled && timelyEnd == null
+    private fun away(now: Long): Boolean = !heard(now) && !settled && timelyEnd.let { it == null || it.heard && !fits(it) }
 
     /** Moves on by the app's own clock when no PM5 leads. */
     private fun advance(now: Long) {
@@ -377,7 +391,10 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
         general = Timed(status, now)
         if (status.working || status.resting) goingOnAt = now
         val silentMs = now - (before?.at ?: now)
+        if (index >= 0 && silentMs > QUIET_MS) missedMs += silentMs
         if (stage == Live.Stage.ENDING) {
+            watch(status)
+            if (before != null && before.at < endingSince) heardToEnd = silentMs <= QUIET_MS
             if (mode != Mode.PM5_LEADS || settled || status.waiting) return
             val known = rounds.last().measuredDm
             measure(status, silentMs)
@@ -404,6 +421,7 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
             // Ended by itself, or by someone pressing Menu on the PM5?
             val left = phase.ms?.let { phaseStart + it - now } ?: 0
             settled = true
+            this.over = true
             finish(now, completed = index == phases.lastIndex && left < PATIENCE_MS)
         }
     }
@@ -548,6 +566,12 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
         )
     }
 
+    /** The most meters that anyone rows while the PM5 is silent. */
+    private fun unseen(): Double {
+        val last = (timelyEnd?.at ?: lastTick) - (general?.at ?: lastTick)
+        return (MOST_DM + (missedMs + last.coerceAtLeast(0)) * MOST_DM_PER_S / 1000) / 10.0
+    }
+
     /** How far the PM5's total may be from the sum of the rounds. */
     private fun roomDm(): Int = 10 + rounds.sumOf { if (it.result != null) 10 else 30 }
 
@@ -586,15 +610,14 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
         val sum = each.sumOf { it ?: 0.0 }
         val final = when {
             stage == Live.Stage.RUNNING -> true
-            mode == Mode.PM5_LEADS -> settled || timelyEnd?.heard == true
-            // Nothing is measured after the end.
-            else -> heardAtEnd
+            mode == Mode.PM5_LEADS -> settled || timelyEnd.let { it != null && it.heard && fits(it) }
+            else -> heardToEnd
         }
         val complete = null !in each && final
         val end = timelyEnd?.takeIf { mode == Mode.PM5_LEADS || plan.rounds == 1 }?.let { it.first!!.distanceDm / 10.0 }
         // The PM5's own total counts, unless it holds something else, such as meters rowed in the rest.
         val room = roomDm() / 10.0
-        if (end != null && (if (complete) abs(end - sum) <= room else end >= sum - room)) return end.toInt() to true
+        if (end != null && (if (complete) abs(end - sum) <= room else end in sum - room..sum + room + unseen())) return end.toInt() to true
         // Without a result, what was measured before the gap is better than nothing.
         return (if (complete) sum else rounds.sumOf { it.result?.toDouble() ?: (it.measuredDm / 10.0) }).toInt() to complete
     }
