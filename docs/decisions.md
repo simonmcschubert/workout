@@ -29,6 +29,9 @@
   tests on any machine.
 - **Heart rate is kept as time per bpm.** Average, maximum and zones follow from
   it, so old workouts adapt when the zone limits change.
+- **Watts or pace is only a way to show the speed.** Stored is the time and distance,
+  so old workouts follow the setting. Watts come from the pace with Concept2's formula,
+  averages from the average pace, as on the PM5.
 - **Workouts are stored as JSON in the database,** the same as in the backup. A
   new field needs a default value, but no migration.
 - **Raw packets of the last ten workouts are kept,** not decoded values. A mistake

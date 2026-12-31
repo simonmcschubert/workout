@@ -31,6 +31,15 @@ class WorkoutTest {
     }
 
     @Test
+    fun `speed shows in watts unless set to pace`() {
+        assertEquals(SpeedUnit.WATTS, Settings().unit)
+        // The values of Concept2's calculator.
+        assertEquals(listOf("203", "480", "25"), listOf(120_000L, 90_000L, 240_000L).map { SpeedUnit.WATTS.show(it) })
+        assertEquals("1:49.8", SpeedUnit.PACE.show(109_800))
+        assertEquals("1:50", SpeedUnit.PACE.show(109_800, tenths = false))
+    }
+
+    @Test
     fun `short rounds are logged in seconds`() {
         val plan = Plan("a", 8, 20, 10)
         val short = workout.copy(plan = plan, rounds = List(8) { Round(20_000, 90.0) }, measured = 720)
@@ -46,7 +55,7 @@ class WorkoutTest {
 
     @Test
     fun `a backup comes back unchanged`() {
-        val backup = Backup(Backup.VERSION, listOf(workout), Plan.BUILT_IN, Settings(Zones(listOf(1, 2, 3, 4).map { it + 100 })))
+        val backup = Backup(Backup.VERSION, listOf(workout), Plan.BUILT_IN, Settings(Zones(listOf(1, 2, 3, 4).map { it + 100 }), unit = SpeedUnit.PACE))
         assertEquals(backup, Backup.decode(backup.encode()))
     }
 

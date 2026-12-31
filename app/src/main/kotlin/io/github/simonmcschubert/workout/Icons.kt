@@ -29,6 +29,7 @@ object Icons {
     val Bluetooth = lines("M7 7.5l10 9L12 21V3l5 4.5l-10 9")
     val Monitor = lines("M6 4h12a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-9a2 2 0 0 1 2 -2zM8 8.500h8M8 12.500h4M12 17v3M8 20h8")
     val Heart = lines("M12 20S4 15 4 9.300A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.300C20 15 12 20 12 20z")
+    val Power = lines("M13 3L5 14h6l-1 7l8 -11h-6z")
     val Sound = lines("M4 10v4h3l5 4V6L7 10zM16 9.500a4 4 0 0 1 0 5M18.500 7a8 8 0 0 1 0 10")
     val Info = lines("M3.500 12a8.500 8.500 0 1 0 17 0a8.500 8.500 0 1 0 -17 0M12 11v5M12 8v0.100")
 
