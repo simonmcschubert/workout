@@ -100,7 +100,7 @@ fun LiveScreen(run: Run, zones: Zones, unit: SpeedUnit, onStop: () -> Unit, onSt
                 }
                 val live = (run as? Run.Running)?.live
                 if ((run as? Run.Preparing)?.waiting == true) {
-                    Box(Modifier.fillMaxWidth().padding(horizontal = u(20)).height(u(58))) { Tap("Start without PM5", onStartAlone) }
+                    Box(Modifier.fillMaxWidth().padding(horizontal = u(20)).height(u(58))) { Tap("Row without PM5", onStartAlone, quiet = true) }
                 }
                 Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(u(20), u(8), u(20), u(8)).height(u(58)), Alignment.Center) {
                     when (live?.stage ?: Live.Stage.READY) {
@@ -224,10 +224,10 @@ private fun Unit(value: String, unit: String) = Row(horizontalArrangement = Arra
 }
 
 @Composable
-private fun Tap(text: String, onClick: () -> Unit) = Box(
-    Modifier.fillMaxSize().clip(RoundedCornerShape(u(16))).background(Raised).clickable(role = Role.Button, onClick = onClick),
+private fun Tap(text: String, onClick: () -> Unit, quiet: Boolean = false) = Box(
+    Modifier.fillMaxSize().clip(RoundedCornerShape(u(16))).background(if (quiet) Color.Transparent else Raised).clickable(role = Role.Button, onClick = onClick),
     Alignment.Center,
-) { Text(text, 21, Light, weight = FontWeight.SemiBold) }
+) { Text(text, 21, if (quiet) Dim else Light, weight = FontWeight.SemiBold) }
 
 /** One second, so a sweaty hand or a towel does not end the workout. */
 @Composable

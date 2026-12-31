@@ -43,11 +43,18 @@ data class Plan(
         val WORK_S = 20..5 * 3600
         val REST_S = 10..9 * 60 + 55
 
-        const val ZONE_2 = "zone2"
+        /** The id from when it was called "Zone 2", so that it stays the chosen one. */
+        const val STEADY = "zone2"
+
+        /** Minutes to choose from for [STEADY], in steps of [STEADY_STEP]. */
+        val STEADY_MIN = 5..120
+        const val STEADY_STEP = 5
+
         val BUILT_IN = listOf(
             Plan("4x4", 4, 240, 180, "VO2max"),
             Plan("4x3", 4, 180, 180, "VO2max"),
-            Plan(ZONE_2, 1, 25 * 60, note = "Zone 2", name = "Zone 2"),
+            // The workout log calls these rows "Zone 2".
+            Plan(STEADY, 1, 25 * 60, note = "Zone 2", name = "Steady"),
             Plan("free"),
         )
     }

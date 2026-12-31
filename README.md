@@ -21,9 +21,10 @@ on a real PM5.
 5. Keep the strap on for one more minute, and the summary also shows how far your
    heart rate has dropped by then.
 
-- **Workouts:** 4 x 4 min, 4 x 3 min, Zone 2, free row, and your own.
+- **Workouts:** 4 x 4 min, 4 x 3 min, Steady (5 to 120 min, swipe the card to
+  change it), free row, and your own.
 - **Without a PM5** the app keeps time and heart rate, and the distance is typed
-  in at the end.
+  in at the end. **Start** asks to connect one first and has "Row without PM5" below.
 - **Before the first stroke,** Cancel goes back.
 - **To stop early,** hold "Hold to end" for a second, or press Menu on the PM5.
 - **Settings:** heart rate zones, watts or pace per 500 m, sound, devices, Health

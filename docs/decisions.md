@@ -30,6 +30,8 @@
   because only the PM5 knows the last meters. If it stays away, the distance is
   marked. If the row was stopped meanwhile, the PM5 is told once it is back, and
   counts until then.
+- **Start means with a PM5.** If none is known, it asks to connect one. Rowing without it is for
+  empty batteries or another machine, so it is a small button there and on the waiting screen.
 - **After a dropout the app looks for the device all the time for 30 seconds,** then
   now and then, to save power. A connection without data is stuck: after 10
   seconds (PM5) or 30 (strap) the app hangs up and connects again.
@@ -49,6 +51,8 @@
 - **Three places, one way back.** Workouts, History and Settings are always in the
   bar below, except while rowing. Every other screen has a back arrow or Cancel,
   which does the same as Android's Back.
+- **"Steady" in the app, "Zone 2" in the log entry.** The name says how to row at any length,
+  and the zone depends on the heart rate. The workout log has always called these rows Zone 2.
 - **Nothing is lost by a single tap.** Deleting and leaving with changes ask first.
   Before Android's file window opens, the app says what it is for.
 - **Material 3 only for behavior:** sheets, the bar, switches and touch feedback.
