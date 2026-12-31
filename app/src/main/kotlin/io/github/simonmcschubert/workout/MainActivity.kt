@@ -146,7 +146,7 @@ class MainActivity : ComponentActivity() {
                         }
                         is Screen.Summary -> {
                             val workout = lastKnown(workouts?.find { it.startedAt == screen.startedAt })
-                            if (workout != null) Summary(workout, screen.fromHistory, ::back)
+                            if (workout != null) Summary(workout, workout.startedAt !in notInHealth, screen.fromHistory, ::back)
                         }
                     }
                 }
@@ -229,22 +229,31 @@ class MainActivity : ComponentActivity() {
 
     /** Asks for access to Health Connect. After two refusals, and to take access back, Android's settings are the place. */
     @Composable
-    private fun allowHealth(): () -> Unit {
+    private fun allowHealth(onAllowed: () -> Unit = {}): () -> Unit {
         val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
             app.syncHealth()
+            if (answers.any { it.value }) onAllowed()
             if (answers.isNotEmpty() && answers.none { (permission, given) -> given || shouldShowRequestPermissionRationale(permission) }) openSettings()
         }
         return { if (app.health.state == HealthConnect.State.ON) openSettings() else ask.launch(HealthConnect.ALL.toTypedArray()) }
     }
 
     @Composable
-    private fun Summary(workout: Workout, fromHistory: Boolean, onClose: () -> Unit) {
+    private fun Summary(workout: Workout, inHealth: Boolean, fromHistory: Boolean, onClose: () -> Unit) {
         val raw = remember(workout.startedAt) { app.recorder.name(workout.startedAt) }
         val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/tab-separated-values")) { to ->
             if (to != null && raw != null) app.scope.launch { say(if (write(to) { app.recorder.read(workout.startedAt) }) "Raw data saved" else "Could not save the file") }
         }
         val settings by app.store.settings.collectAsState()
-        SummaryScreen(app, workout, settings.zones, settings.unit, raw?.let { { save.launch("workout-$it") } }, allowHealth(), fromHistory, onClose)
+        val sync: () -> Unit = {
+            app.scope.launch { say(if (app.syncHealth(workout.startedAt)) "Synced to Health Connect" else "Could not sync to Health Connect") }
+        }
+        val allowSync = allowHealth(sync)
+        SummaryScreen(
+            app, workout, settings.zones, settings.unit, raw?.let { { save.launch("workout-$it") } }, inHealth, allowHealth(),
+            onSync = { if (app.health.state == HealthConnect.State.OFF) allowSync() else sync() },
+            fromHistory, onClose,
+        )
     }
 
     @Composable

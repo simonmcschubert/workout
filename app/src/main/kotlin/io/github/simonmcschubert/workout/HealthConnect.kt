@@ -60,39 +60,74 @@ class HealthConnect(private val context: Context, private val store: Store) {
     var syncedAt by mutableStateOf(store.healthSyncedAt)
         private set
 
+    /** While workouts are being written. */
+    var busy by mutableStateOf(false)
+        private set
+
     enum class State { OFF, PARTLY, ON, FAILED }
 
     private fun allowed(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     /** Writes every workout that is new or changed, and removes deleted ones. What fails is tried again the next time. */
-    suspend fun sync() = one.withLock {
-        val manager = manager ?: return@withLock
+    suspend fun sync() = alone {
+        val manager = manager ?: return@alone
         val allowed = PERMISSIONS.values.toSet().filter(::allowed)
         // With more access than before, all workouts have to be written once more.
         store.healthAccess(allowed.toSet())
-        state = if (allowed.isEmpty()) State.OFF else if (allowed.size < PERMISSIONS.size) State.PARTLY else State.ON
-        if (allowed.isEmpty()) return@withLock
-        val types = PERMISSIONS.filterValues(::allowed).keys
+        val types = types()
+        state = working(types)
+        if (types.isEmpty()) return@alone
         for (startedAt in store.deleted()) attempt {
             delete(manager, startedAt, types)
             // Types without access may still be there.
             if (types.size == PERMISSIONS.size) store.forget(startedAt)
         }
-        for (startedAt in store.unsynced()) {
-            // Read before writing: a change made meanwhile is written the next time.
-            val (workout, trace, version) = store.forHealth(startedAt) ?: continue
-            attempt {
-                val records = records(workout, trace, version).filter { it.javaClass in types }
-                // A restored workout may have less than before.
-                delete(manager, startedAt, types - records.map { it.javaClass }.toSet())
-                if (records.isNotEmpty()) {
-                    await<InsertRecordsResponse> { manager.insertRecords(records, executor, it) }
-                    store.synced(startedAt, version)
-                    syncedAt = System.currentTimeMillis()
-                    store.healthSyncedAt = syncedAt
-                }
-            }
+        for (startedAt in store.unsynced()) attempt { write(manager, startedAt, types) }
+    }
+
+    /**
+     * Writes this workout, also when Health Connect already has it: a newer version replaces
+     * the old one. Returns whether Health Connect took it. If not, [sync] tries again.
+     */
+    suspend fun sync(startedAt: Long): Boolean = alone {
+        val manager = manager ?: return@alone false
+        val types = types()
+        if (types.isEmpty()) return@alone false
+        store.writeAgain(startedAt)
+        var done = false
+        attempt { done = write(manager, startedAt, types) }
+        // An earlier failure is over once nothing is left to do.
+        if (done && store.unsynced().isEmpty() && store.deleted().isEmpty()) state = working(types)
+        done
+    }
+
+    private suspend fun <T> alone(action: suspend () -> T): T = one.withLock {
+        busy = true
+        try {
+            action()
+        } finally {
+            busy = false
         }
+    }
+
+    private fun types() = PERMISSIONS.filterValues(::allowed).keys
+
+    private fun working(types: Set<Class<out Record>>) =
+        if (types.isEmpty()) State.OFF else if (types.size < PERMISSIONS.size) State.PARTLY else State.ON
+
+    /** Returns whether there was something to write. */
+    private suspend fun write(manager: HealthConnectManager, startedAt: Long, types: Set<Class<out Record>>): Boolean {
+        // Read before writing: a change made meanwhile is written the next time.
+        val (workout, trace, version) = store.forHealth(startedAt) ?: return false
+        val records = records(workout, trace, version).filter { it.javaClass in types }
+        // A restored workout may have less than before.
+        delete(manager, startedAt, types - records.map { it.javaClass }.toSet())
+        if (records.isEmpty()) return false
+        await<InsertRecordsResponse> { manager.insertRecords(records, executor, it) }
+        store.synced(startedAt, version)
+        syncedAt = System.currentTimeMillis()
+        store.healthSyncedAt = syncedAt
+        return true
     }
 
     private suspend fun delete(manager: HealthConnectManager, startedAt: Long, types: Set<Class<out Record>>) {
