@@ -133,6 +133,21 @@ class SessionTest {
     }
 
     @Test
+    fun `a summary that comes late still counts`() {
+        val sim = Sim(Plan("a", 1, 60))
+        sim.run(55_000)
+        sim.connect(false)
+        assertNull(sim.finish().totals)
+        repeat(40) { sim.pm5.advance(250) }
+        val summary = EndSummary.parse(sim.pm5.lastSummary)!!
+        sim.connect(true)
+        sim.session.receive(Signal.End(summary), sim.now)
+        sim.session.receive(Signal.EndMore(EndExtra(summary.logged + 1, 1, 1, 1)), sim.now)
+        sim.session.receive(Signal.EndMore(EndExtra(summary.logged, 16, 203, 0)), sim.now)
+        assertEquals(Totals(26, 120, 16, 203, 0), sim.session.workout()!!.totals)
+    }
+
+    @Test
     fun `the heart rate of the PM5 fills in while the strap does not reach the phone`() {
         val sim = Sim(v4, strap = false)
         val status = FakePm5().status().last().second.also { it[6] = 120 }

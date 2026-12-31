@@ -170,7 +170,9 @@ class Session(val plan: Plan, val mode: Mode, private val startedAt: Long, now: 
         when (signal) {
             is Signal.Strap -> strap(signal.rate, now)
             is Signal.Additional -> heart(signal.status, now)
-            is Signal.End -> if (signal.summary.logged == end?.value?.logged) end = Timed(signal.summary, now)
+            // The first one may come late too, when the connection broke at the end.
+            is Signal.End -> if (mode != Mode.ALONE && signal.summary.logged == (end?.value ?: signal.summary).logged) end = Timed(signal.summary, now)
+            is Signal.EndMore -> if (signal.summary.logged == end?.value?.logged) endMore = signal.summary
             else -> Unit
         }
     }
