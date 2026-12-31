@@ -125,10 +125,10 @@ class MainActivity : ComponentActivity() {
             Box(Modifier.weight(1f)) {
                 AnimatedContent(if (live) Screen.Live else app.screen, transitionSpec = { change(initialState, targetState) }) { screen ->
                     when (screen) {
-                        Screen.Live -> LiveScreen(lastKnown(run.takeIf { live }) ?: run, settings.zones, app.runner::stop)
+                        Screen.Live -> LiveScreen(lastKnown(run.takeIf { live }) ?: run, settings.zones, settings.unit, app.runner::stop)
                         Screen.Start -> StartScreen(app, allowed, allow())
                         Screen.History -> HistoryScreen(
-                            workouts, history, { app.screen = Screen.Summary(it.startedAt, fromHistory = true) }, { app.screen = Screen.Start },
+                            workouts, settings.unit, history, { app.screen = Screen.Summary(it.startedAt, fromHistory = true) }, { app.screen = Screen.Start },
                         )
                         Screen.Settings -> Settings()
                         Screen.Zones -> ZonesScreen(app, ::back)
@@ -229,8 +229,8 @@ class MainActivity : ComponentActivity() {
         val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/tab-separated-values")) { to ->
             if (to != null && raw != null) app.scope.launch { say(if (write(to) { app.recorder.read(workout.startedAt) }) "Raw data saved" else "Could not save the file") }
         }
-        val zones = app.store.settings.collectAsState().value.zones
-        SummaryScreen(app, workout, zones, raw?.let { { save.launch("workout-$it") } }, fromHistory, onClose)
+        val settings by app.store.settings.collectAsState()
+        SummaryScreen(app, workout, settings.zones, settings.unit, raw?.let { { save.launch("workout-$it") } }, fromHistory, onClose)
     }
 
     @Composable

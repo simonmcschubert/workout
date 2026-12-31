@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -31,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -43,6 +46,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.simonmcschubert.workout.core.Plan
+import io.github.simonmcschubert.workout.core.SpeedUnit
 import io.github.simonmcschubert.workout.core.Zones
 import io.github.simonmcschubert.workout.core.clock
 import kotlinx.coroutines.launch
@@ -161,6 +165,7 @@ fun SettingsScreen(app: WorkoutApp, allowed: Boolean, onAllow: () -> Unit, onHea
                 val starts = settings.zones.starts
                 Link("Heart rate zones", "Zone 2 from ${starts.first()}, zone 5 from ${starts.last()} bpm", Icons.Heart) { app.screen = Screen.Zones }
             },
+            { Item("Power or pace", icon = Icons.Power) { UnitChoice(settings.unit) { app.store.change(settings.copy(unit = it)) } } },
             {
                 Item(
                     "Sound", Modifier.toggleable(settings.sound, role = Role.Switch) { app.store.change(settings.copy(sound = it)) },
@@ -212,6 +217,19 @@ fun SettingsScreen(app: WorkoutApp, allowed: Boolean, onAllow: () -> Unit, onHea
         null -> {}
     }
 }
+
+@Composable
+private fun UnitChoice(chosen: SpeedUnit, onChoose: (SpeedUnit) -> Unit) =
+    Row(Modifier.clip(RoundedCornerShape(14.dp)).background(Raised).selectableGroup()) {
+        for (unit in SpeedUnit.entries) {
+            val on = unit == chosen
+            Box(
+                Modifier.clip(RoundedCornerShape(14.dp)).background(if (on) Light else Raised)
+                    .selectable(on, role = Role.RadioButton) { onChoose(unit) }.heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                Alignment.Center,
+            ) { Label(unit.title, 17, weight = FontWeight.Bold, color = if (on) Ink else Light) }
+        }
+    }
 
 @Composable
 fun ZonesScreen(app: WorkoutApp, onBack: () -> Unit) {

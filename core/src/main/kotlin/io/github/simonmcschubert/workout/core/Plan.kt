@@ -1,5 +1,7 @@
 package io.github.simonmcschubert.workout.core
 
+import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlinx.serialization.Serializable
 
 /** A workout to choose from. The limits are those of the PM5, so it accepts every plan. */
@@ -59,6 +61,26 @@ fun duration(seconds: Int): String = if (seconds % 60 == 0) "${seconds / 60} min
 
 /** "4:05", also above an hour, as the PM5 shows long times: "62:30". */
 fun clock(seconds: Long): String = "%d:%02d".format(seconds / 60, seconds % 60)
+
+/** How the app shows the speed of the boat. Stored is always the pace. */
+@Serializable
+enum class SpeedUnit(val title: String) {
+    WATTS("Watts"),
+    PACE("/500 m");
+
+    /** As it stands behind a number. */
+    val label: String get() = title.lowercase()
+
+    /** [tenths] only counts for the pace; watts are always whole. */
+    fun show(msPer500: Long, tenths: Boolean = true): String = when {
+        this == WATTS -> watts(msPer500).toString()
+        tenths -> pace(msPer500)
+        else -> clock((msPer500 + 500) / 1000)
+    }
+}
+
+/** Concept2's formula, which the PM5 uses too, also for averages. */
+fun watts(msPer500: Long): Int = (2.8 / (msPer500 / 500_000.0).pow(3)).roundToInt()
 
 /** "1:49.8" */
 fun pace(msPer500: Long): String {

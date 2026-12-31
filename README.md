@@ -25,8 +25,8 @@ on a real PM5.
   in at the end.
 - **Before the first stroke,** Cancel goes back.
 - **To stop early,** hold "Hold to end" for a second, or press Menu on the PM5.
-- **Settings:** heart rate zones, sound, devices, Health Connect, backup and restore
-  in one file.
+- **Settings:** heart rate zones, watts or pace per 500 m, sound, devices, Health
+  Connect, backup and restore in one file.
 
 ## What is saved
 

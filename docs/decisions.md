@@ -38,6 +38,9 @@
   in a table of its own with the strokes, because the list of workouts is read often.
 - **The app listens for 75 seconds after the end.** The heart rate one minute after
   shows how fast the heart recovers, and the PM5 then sends its summary again.
+- **Watts or pace is only a way to show the speed.** Stored is the time and distance,
+  so old workouts follow the setting. Watts come from the pace with Concept2's formula,
+  averages from the average pace, as on the PM5.
 - **Workouts are stored as JSON in the database,** the same as in the backup. A
   new field needs a default value, but no migration.
 - **Raw packets of all workouts are kept,** compressed. A mistake in the decoding can
