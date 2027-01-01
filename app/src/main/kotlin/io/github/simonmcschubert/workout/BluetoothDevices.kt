@@ -55,7 +55,12 @@ class BluetoothDevices(
     private val names = mutableMapOf<String, String>()
     private var started = false
     private var scanning = false
-    private var looking = false
+
+    /** How many screens search right now. A new one may open before the old one is gone. */
+    private var looking = 0
+
+    /** Whether the search after opening the app still runs. */
+    private var opening = false
 
     /** Set at once from the main thread: a workout must not start with a device that is just being replaced. */
     @Volatile
@@ -64,6 +69,10 @@ class BluetoothDevices(
     /** Kinds whose device the rower chose since the app was opened. */
     private val byHand = mutableSetOf<Kind>()
     private val lookedEnough = Runnable { stopScanIfDone() }
+    private val opened = Runnable {
+        opening = false
+        stopScanIfDone()
+    }
     private val sweep: Runnable = object : Runnable {
         override fun run() {
             if (!scanning) return
@@ -85,7 +94,7 @@ class BluetoothDevices(
                     recorder.note("app", "Bluetooth on")
                     state.update { it.copy(bluetoothOn = true) }
                     links.values.forEach { it.connect(wait = true) }
-                    scan()
+                    searchForNow()
                 }
                 BluetoothAdapter.STATE_TURNING_OFF -> {
                     recorder.note("app", "Bluetooth off")
@@ -103,15 +112,17 @@ class BluetoothDevices(
 
     override fun start() {
         handler.post {
-            if (started || PERMISSIONS.any { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) return@post
-            started = true
-            context.registerReceiver(
-                bluetoothSwitch, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), null, handler,
-                Context.RECEIVER_EXPORTED,
-            )
-            state.update { it.copy(bluetoothOn = adapter?.isEnabled == true) }
-            Kind.entries.filter { it !in links }.forEach(::showMissing)
-            scan()
+            if (PERMISSIONS.any { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) return@post
+            if (!started) {
+                started = true
+                context.registerReceiver(
+                    bluetoothSwitch, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), null, handler,
+                    Context.RECEIVER_EXPORTED,
+                )
+                state.update { it.copy(bluetoothOn = adapter?.isEnabled == true) }
+                Kind.entries.filter { it !in links }.forEach(::showMissing)
+            }
+            searchForNow()
         }
     }
 
@@ -121,6 +132,8 @@ class BluetoothDevices(
             if (!started) return@post
             started = false
             context.unregisterReceiver(bluetoothSwitch)
+            handler.removeCallbacks(opened)
+            opening = false
             stopScan()
             links.values.forEach { it.close() }
             links.clear()
@@ -133,7 +146,7 @@ class BluetoothDevices(
 
     override fun look(on: Boolean) {
         handler.post {
-            looking = on
+            looking += if (on) 1 else -1
             if (on) scan() else stopScanSoon()
         }
     }
@@ -251,12 +264,20 @@ class BluetoothDevices(
         if (kind == Kind.PM5) onSignal(Signal.Monitor(link is Link.Connected))
     }
 
-    /** A known PM5 may only be asleep. A workout waits for it, and the scan connects it once it wakes up. */
+    /** A known PM5 may only be asleep. A workout waits for it and searches until it wakes up. */
     private fun showMissing(kind: Kind) {
         val known = KnownDevices.first(remembered.devices.value.of(kind)).takeIf { kind == Kind.PM5 }
         show(kind, if (known != null) Link.Lost(known.address) else Link.Searching)
     }
 
+    private fun searchForNow() {
+        opening = true
+        handler.removeCallbacks(opened)
+        handler.postDelayed(opened, OPENING_MS)
+        scan()
+    }
+
+    /** Does nothing when nobody needs a search right now. */
     private fun scan() {
         if (!started || scanning || adapter?.isEnabled != true || complete()) return
         val scanner = adapter.bluetoothLeScanner ?: return
@@ -275,8 +296,8 @@ class BluetoothDevices(
         if (adapter?.isEnabled == true) adapter.bluetoothLeScanner?.stopScan(scanCallback)
     }
 
-    /** Nothing is left to search for. */
-    private fun complete(): Boolean = !looking && Kind.entries.all { it in links && successor(it) == null }
+    /** Searching costs power, so it ends a while after opening the app, even when a device is missing. */
+    private fun complete(): Boolean = looking == 0 && (!opening || Kind.entries.all { it in links && successor(it) == null })
 
     private fun successor(kind: Kind): KnownDevice? = links[kind]?.let {
         remembered.devices.value.successor(kind, it.device.address, kind in byHand, held)
@@ -368,6 +389,9 @@ class BluetoothDevices(
     private fun ownName(device: BluetoothDevice): String? = device.name ?: names[device.address]
 
     companion object {
+        /** How long to search after the app was opened. */
+        private const val OPENING_MS = 60_000L
+
         /** How long another known device waits for the favorite, or for the one used last. */
         private const val PREFER_MS = 3000L
 

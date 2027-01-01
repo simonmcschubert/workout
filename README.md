@@ -31,7 +31,9 @@ on a real PM5.
 - **Several devices:** Settings > Devices lists every PM5 and strap you have connected.
   The menu next to each renames it, makes it the favorite of its kind or forgets it.
   If several are nearby, the favorite connects, otherwise the one used last. A favorite
-  that shows up later takes over, but never during a workout.
+  that is found later takes over, but never during a workout.
+- **Searching:** the app searches for a minute when you open it, and as long as
+  Settings > Devices is open. If you put the strap on later, tap "No heart rate".
 - **Settings:** heart rate zones, watts or pace per 500 m, sound, devices, Health
   Connect, backup and restore in one file.
 
