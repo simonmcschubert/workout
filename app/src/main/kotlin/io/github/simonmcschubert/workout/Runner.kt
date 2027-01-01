@@ -108,7 +108,15 @@ class Runner(private val app: WorkoutApp, private val scope: CoroutineScope) {
     private suspend fun waitForPm5(plan: Plan): Boolean {
         if (!app.devices.state.value.expectsPm5) return false
         if (!pm5Connected || app.devices.status == null) _run.value = Run.Preparing(plan, waiting = true)
-        pm5 { it.connected(Kind.PM5) }
+        if (!pm5Connected) {
+            // It may be asleep, and the search after opening the app long over.
+            app.devices.look(true)
+            try {
+                pm5 { it.connected(Kind.PM5) }
+            } finally {
+                app.devices.look(false)
+            }
+        }
         // Connected but silent: the link notices that and connects again.
         withTimeoutOrNull(STATUS_MS) { pm5 { it.general != null } }
         _run.value = Run.Preparing(plan)

@@ -87,8 +87,11 @@
   that long for the favorite, or without one for the device used last.
 - **The favorite also takes over later,** when it shows up while another device is connected:
   some straps are worn all day and are always first. Not from the start of a workout until its
-  last values are in, and not from a device picked by hand since the app was opened. Until
-  then the app keeps searching.
+  last values are in, and not from a device picked by hand since the app was opened. It has
+  to show up in a search.
+- **The app does not search all the time,** to save power: for a minute after it is opened or
+  Bluetooth is turned on, while a list of devices is open, and while a workout waits for the
+  PM5. What was connected once still comes back by itself after a dropout.
 - **The list of devices keeps its order:** known ones as they were first connected, then
   new ones as they showed up. A new name is only for the app; Health Connect gets the
   device's own.

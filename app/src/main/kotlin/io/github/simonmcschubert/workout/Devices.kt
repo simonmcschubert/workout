@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -35,6 +34,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import io.github.simonmcschubert.workout.core.Kind
 import io.github.simonmcschubert.workout.core.KnownDevice
 import io.github.simonmcschubert.workout.core.KnownDevices
@@ -75,7 +75,6 @@ private fun Chip(on: Boolean, text: String, onClick: () -> Unit) = Row(
 
 @Composable
 fun DevicesSheet(app: WorkoutApp, onClose: () -> Unit) = Sheet("Devices", onClose) { close ->
-    KeepSearching(app)
     val state by app.devices.state.collectAsState()
     DeviceList(app, state)
     SheetButtons("Close", { close {} })
@@ -106,6 +105,7 @@ fun ConnectSheet(app: WorkoutApp, allowed: Boolean, onAllow: () -> Unit, onStart
 
 @Composable
 private fun DeviceList(app: WorkoutApp, state: DevicesState) {
+    KeepSearching(app)
     if (state.bluetoothOn) {
         for (kind in Kind.entries) {
             DeviceLines(app, state, kind)
@@ -121,11 +121,11 @@ private fun DeviceList(app: WorkoutApp, state: DevicesState) {
 private fun new(state: DevicesState, known: KnownDevices, kind: Kind): List<Found> =
     state.found.filter { it.kind == kind && known.find(kind, it.address, it.name) == null }
 
-/** While this is on the screen, other devices show up too, not only those that are missing. */
+/** The app searches as long as this is on the screen, and not only for what is missing. */
 @Composable
-fun KeepSearching(app: WorkoutApp) = DisposableEffect(Unit) {
+fun KeepSearching(app: WorkoutApp) = LifecycleStartEffect(Unit) {
     app.devices.look(true)
-    onDispose { app.devices.look(false) }
+    onStopOrDispose { app.devices.look(false) }
 }
 
 private enum class Change { MENU, RENAME, FORGET }

@@ -62,15 +62,18 @@ interface DeviceSource : Pm5Port {
 
     override val status: GeneralStatus? get() = state.value.general
 
-    /** Searches and connects until [stop]. Safe to call again. */
+    /** Searches for a minute and keeps what it finds connected until [stop]. Called again, it searches again. */
     fun start()
 
     fun stop()
 
-    /** Whether to search even when everything is connected, because the rower may want another device. */
+    /**
+     * Searches without an end, even when everything is connected, because the rower may
+     * want another device. Every call with true needs one with false.
+     */
     fun look(on: Boolean)
 
-    /** Whether a workout needs the devices as they are. Otherwise the favorite takes over when it shows up. */
+    /** Whether a workout needs the devices as they are. Otherwise the favorite takes over when a search finds it. */
     fun hold(on: Boolean)
 
     /** Connects to this device instead of the present one of its kind, and remembers it. */
