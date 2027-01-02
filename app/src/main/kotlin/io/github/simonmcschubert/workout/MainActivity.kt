@@ -267,8 +267,13 @@ class MainActivity : ComponentActivity() {
     private fun Settings() {
         val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { to ->
             if (to != null) app.scope.launch {
-                val backup = app.store.backup()
-                say(if (write(to, backup::write)) "Saved ${backup.workouts.size} workouts" else "Could not save the file")
+                var count = 0
+                val saved = write(to) {
+                    val backup = app.store.backup()
+                    count = backup.workouts.size
+                    backup.write(it)
+                }
+                say(if (saved) "Saved $count workouts" else "Could not save the file")
             }
         }
         val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { from ->
@@ -288,7 +293,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Returns whether all of it was written. If not, the file is removed: half a backup must not look like one. */
-    private suspend fun write(to: Uri, content: (OutputStream) -> Unit): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun write(to: Uri, content: suspend (OutputStream) -> Unit): Boolean = withContext(Dispatchers.IO) {
         var opened = false
         var done = false
         try {
