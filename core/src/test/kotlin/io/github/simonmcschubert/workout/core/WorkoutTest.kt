@@ -1,5 +1,6 @@
 package io.github.simonmcschubert.workout.core
 
+import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -53,31 +54,70 @@ class WorkoutTest {
         assertEquals("## Rowing Machine\n2 min\n600 m\nnote: VO2max, stopped in round 1", first.logEntry())
     }
 
+    private fun Backup.text() = ByteArrayOutputStream().also(::write).toString()
+
+    private fun read(text: String, onTrace: (Long, Trace) -> Unit = { _, _ -> }) = Backup.read(text.byteInputStream(), onTrace)
+
+    private fun Map<Long, Trace>.each() = Traces { put -> forEach { (startedAt, trace) -> put(startedAt, AppJson.encodeToString(trace)) } }
+
     @Test
     fun `a backup comes back unchanged`() {
-        val trace = Trace(mapOf(850L to 120, 1850L to 121), listOf(Stroke(900, 1, watts = 200)))
-        val backup = Backup(
-            Backup.VERSION, listOf(workout), Plan.BUILT_IN, Settings(Zones(listOf(1, 2, 3, 4).map { it + 100 }), unit = SpeedUnit.PACE),
-            mapOf(workout.startedAt to trace),
+        val settings = Settings(Zones(listOf(1, 2, 3, 4).map { it + 100 }), unit = SpeedUnit.PACE)
+        val traces = mapOf(
+            workout.startedAt to Trace(mapOf(850L to 120, 1850L to 121), listOf(Stroke(900, 1, watts = 200)), "Übung ♥"),
+            workout.startedAt + 1 to Trace(),
         )
-        assertEquals(backup, Backup.decode(backup.encode()))
+        val found = mutableMapOf<Long, Trace>()
+        val backup = read(Backup(Backup.VERSION, listOf(workout), Plan.BUILT_IN, settings, traces.each()).text(), found::put)!!
+        assertEquals(listOf(workout), backup.workouts)
+        assertEquals(Plan.BUILT_IN, backup.plans)
+        assertEquals(settings, backup.settings)
+        assertEquals(traces, found)
+    }
+
+    @Test
+    fun `a backup from before it was written in parts comes back`() {
+        val text = """{"workoutBackup":1,"workouts":[],"plans":[],"settings":{"zones":{"starts":[114,133,152,171]},"sound":true,"zone2Min":25,"unit":"WATTS"},""" +
+            """"traces":{"1798000000000":{"heart":{"850":120},"strokes":[],"heartFrom":null},"1798000000001":{"heart":{},"strokes":[],"heartFrom":"PM5"}}}"""
+        val traces = mapOf(1_798_000_000_000 to Trace(mapOf(850L to 120)), 1_798_000_000_001 to Trace(heartFrom = Trace.PM5))
+        val found = mutableMapOf<Long, Trace>()
+        assertEquals(0, read(text, found::put)!!.workouts.size)
+        assertEquals(traces, found)
+        // And older versions can read what this one writes.
+        assertEquals(text, Backup(1, emptyList(), emptyList(), Settings(), traces.each()).text())
+    }
+
+    /** Otherwise many workouts do not fit into the memory of the app. */
+    @Test
+    fun `a backup is written and read one trace at a time`() {
+        val trace = AppJson.encodeToString(Trace(List(10_000) { it * 1000L to 120 }.toMap()))
+        val size = trace.length
+        val to = ByteArrayOutputStream()
+        Backup(1, emptyList(), emptyList(), Settings(), Traces { put ->
+            for (i in 0 until 5) {
+                assertEquals("before trace $i", i, (to.size() + size / 2) / size)
+                put(i.toLong(), trace)
+            }
+        }).write(to)
+        val from = to.toByteArray().inputStream()
+        Backup.read(from) { i, _ -> assertEquals("after trace $i", 4 - i.toInt(), (from.available() + size / 2) / size) }!!
     }
 
     @Test
     fun `a backup spells out the defaults, and old ones without a field stay readable`() {
-        val text = Backup(1, emptyList(), emptyList(), Settings()).encode()
+        val text = Backup(1, emptyList(), emptyList(), Settings()).text()
         assertEquals(true, "\"starts\":[114,133,152,171]" in text)
-        assertEquals(Settings(), Backup.decode("{\"workoutBackup\":1,\"workouts\":[],\"plans\":[],\"settings\":{}}")!!.settings)
+        assertEquals(Settings(), read("{\"workoutBackup\":1,\"workouts\":[],\"plans\":[],\"settings\":{}}")!!.settings)
     }
 
     @Test
     fun `other files are no backup`() {
-        val good = Backup(1, emptyList(), emptyList(), Settings()).encode()
-        for (text in listOf("", "{}", "[]", "hello", good.dropLast(3), good.replace(":1,", ":2,"), good.replace("[]", "[{}]"))) {
-            assertNull(text, Backup.decode(text))
+        val good = Backup(1, emptyList(), emptyList(), Settings(), mapOf(1L to Trace()).each()).text()
+        for (text in listOf("", "{}", "[]", "hello", good.dropLast(1), good.dropLast(3), "$good}", good.replace(":1,", ":2,"), good.replace("[]", "[{}]"))) {
+            assertNull(text, read(text))
         }
         // A plan outside the limits must not reach the PM5.
-        assertNull(Backup.decode(good.replace("\"plans\":[]", "\"plans\":[{\"id\":\"a\",\"rounds\":99,\"workS\":60,\"restS\":60}]")))
+        assertNull(read(good.replace("\"plans\":[]", "\"plans\":[{\"id\":\"a\",\"rounds\":99,\"workS\":60,\"restS\":60}]")))
     }
 
     @Test

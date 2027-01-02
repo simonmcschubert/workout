@@ -12,13 +12,17 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Upsert
+import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.simonmcschubert.workout.core.AppJson
 import io.github.simonmcschubert.workout.core.Backup
 import io.github.simonmcschubert.workout.core.Plan
 import io.github.simonmcschubert.workout.core.Settings
 import io.github.simonmcschubert.workout.core.Trace
+import io.github.simonmcschubert.workout.core.Traces
 import io.github.simonmcschubert.workout.core.Workout
+import java.io.IOException
+import java.io.InputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,6 +67,13 @@ interface Rows {
     @Query("SELECT * FROM trace WHERE startedAt = :startedAt")
     suspend fun traceRow(startedAt: Long): TraceRow?
 
+    /** For [Backup.write] and [Backup.read], which cannot wait for a suspending function. */
+    @Query("SELECT * FROM trace WHERE startedAt = :startedAt")
+    fun traceRowNow(startedAt: Long): TraceRow?
+
+    @Upsert
+    fun putTraceNow(trace: TraceRow)
+
     @Query("SELECT startedAt FROM trace")
     suspend fun traces(): List<Long>
 
@@ -105,10 +116,9 @@ interface Rows {
 
     /** [merge] gets the new and the present data of a workout that is already there. */
     @Transaction
-    suspend fun putAll(workouts: List<WorkoutRow>, plans: List<PlanRow>, traces: List<TraceRow>, merge: (String, String) -> String) {
+    suspend fun putAll(workouts: List<WorkoutRow>, plans: List<PlanRow>, merge: (String, String) -> String) {
         put(workouts.map { new -> workout(new.startedAt)?.let { new.copy(data = merge(new.data, it.data)) } ?: new })
         putPlans(plans)
-        putTraces(traces)
     }
 
     @Transaction
@@ -146,7 +156,8 @@ private object Durable : RoomDatabase.Callback() {
 }
 
 class Store(context: Context) {
-    private val rows = Room.databaseBuilder(context, AppDatabase::class.java, "workout.db").addCallback(Durable).build().rows()
+    private val database = Room.databaseBuilder(context, AppDatabase::class.java, "workout.db").addCallback(Durable).build()
+    private val rows = database.rows()
     private val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     /** What [workouts] read last, so that it only decodes what has changed. */
@@ -279,35 +290,49 @@ class Store(context: Context) {
         workout.startedAt
     }.lastOrNull()
 
-    /** The traces one by one, because together they may not fit into one answer of the database. */
-    suspend fun backup() = withContext(Dispatchers.Default) {
-        Backup(
+    /** Reads the traces only when it is written, one by one. Writing it takes a moment. */
+    suspend fun backup(): Backup {
+        val ids = rows.traces()
+        return Backup(
             Backup.VERSION, workouts.first(), plans.first(), settings.value,
-            rows.traces().mapNotNull { id -> rows.traceRow(id)?.let { id to AppJson.decodeFromString<Trace>(it.data) } }.toMap(),
+            Traces { put -> for (id in ids) rows.traceRowNow(id)?.let { put(id, it.data) } },
         )
     }
 
-    /** Adds what the backup holds. Workouts that are only on the phone stay. */
-    suspend fun restore(backup: Backup) {
-        withContext(Dispatchers.Default) {
+    /**
+     * Adds what the backup holds, all of it or nothing, and returns null if it is none. Workouts that are
+     * only on the phone stay. [open] is called twice: the first time only checks the file, because the
+     * traces do not fit into memory until the end of it is known.
+     */
+    @Throws(IOException::class)
+    suspend fun restore(open: () -> InputStream): Backup? {
+        val backup = withContext(Dispatchers.IO) {
+            val backup = open().use { Backup.read(it) } ?: return@withContext null
             val ids = backup.workouts.map { it.startedAt }.toSet()
-            ids.forEach(::forget)
-            rows.putAll(
-                backup.workouts.map { row(it, true) }, backup.plans.map(::row),
-                backup.traces.filterKeys { it in ids }.map { (startedAt, trace) ->
-                    // An older backup does not say who measured the heart rate, and has no raw data that does.
-                    row(startedAt, trace.copy(heartFrom = trace.heartFrom ?: rows.traceRow(startedAt)?.let { AppJson.decodeFromString<Trace>(it.data).heartFrom }))
-                },
-            ) { restored, here ->
-                // A backup from an older version lacks details that the phone may have.
-                AppJson.encodeToString(AppJson.decodeFromString<Workout>(restored).withDetailsOf(AppJson.decodeFromString(here)))
+            database.withTransaction {
+                rows.putAll(backup.workouts.map { row(it, true) }, backup.plans.map(::row)) { restored, here ->
+                    // A backup from an older version lacks details that the phone may have.
+                    AppJson.encodeToString(AppJson.decodeFromString<Workout>(restored).withDetailsOf(AppJson.decodeFromString(here)))
+                }
+                open().use {
+                    Backup.read(it) { startedAt, trace ->
+                        // An older backup does not say who measured the heart rate, and has no raw data that does.
+                        if (startedAt in ids) rows.putTraceNow(row(startedAt, trace.copy(heartFrom = trace.heartFrom ?: heartFromNow(startedAt))))
+                    }
+                } ?: throw IOException("the backup changed while it was read")
+                rows.allChanged(System.currentTimeMillis())
+                // Before anyone sees the workouts, or Health Connect would delete them again.
+                ids.forEach(::forget)
             }
-            rows.allChanged(System.currentTimeMillis())
             heartFromAdded = false
-        }
+            backup
+        } ?: return null
         // Where the screens change them too, so that both can't mix.
         change(backup.settings)
+        return backup
     }
+
+    private fun heartFromNow(startedAt: Long): String? = rows.traceRowNow(startedAt)?.let { AppJson.decodeFromString<Trace>(it.data).heartFrom }
 
     private fun row(workout: Workout, finished: Boolean) =
         WorkoutRow(workout.startedAt, finished, AppJson.encodeToString(workout))
