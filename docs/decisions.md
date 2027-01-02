@@ -72,6 +72,9 @@
   averages from the average pace, as on the PM5.
 - **Workouts are stored as JSON in the database,** the same as in the backup. A
   new field needs a default value, but no migration.
+- **A backup is written and read one workout at a time.** All of them together do not fit
+  into the memory of the app. Restoring reads the file twice: first to check all of it, then
+  to add it, all or nothing. A file that could not be saved to its end is removed.
 - **Saved every two seconds while rowing,** all the way onto the storage chip.
   Android's default keeps new data in memory for some seconds, where an empty
   battery would take it. The next start shows what was saved.

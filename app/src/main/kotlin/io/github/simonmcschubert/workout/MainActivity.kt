@@ -4,7 +4,12 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.Settings
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -52,10 +57,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
-import io.github.simonmcschubert.workout.core.Backup
 import io.github.simonmcschubert.workout.core.Live
 import io.github.simonmcschubert.workout.core.Workout
+import java.io.FileDescriptor
+import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -242,7 +249,7 @@ class MainActivity : ComponentActivity() {
     private fun Summary(workout: Workout, inHealth: Boolean, fromHistory: Boolean, onClose: () -> Unit) {
         val raw = remember(workout.startedAt) { app.recorder.name(workout.startedAt) }
         val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/tab-separated-values")) { to ->
-            if (to != null && raw != null) app.scope.launch { say(if (write(to) { app.recorder.read(workout.startedAt) }) "Raw data saved" else "Could not save the file") }
+            if (to != null && raw != null) app.scope.launch { say(if (write(to) { it.write(app.recorder.read(workout.startedAt)) }) "Raw data saved" else "Could not save the file") }
         }
         val settings by app.store.settings.collectAsState()
         val sync: () -> Unit = {
@@ -260,8 +267,13 @@ class MainActivity : ComponentActivity() {
     private fun Settings() {
         val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { to ->
             if (to != null) app.scope.launch {
-                val backup = app.store.backup()
-                say(if (write(to) { backup.encode().toByteArray() }) "Saved ${backup.workouts.size} workouts" else "Could not save the file")
+                var count = 0
+                val saved = write(to) {
+                    val backup = app.store.backup()
+                    count = backup.workouts.size
+                    backup.write(it)
+                }
+                say(if (saved) "Saved $count workouts" else "Could not save the file")
             }
         }
         val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { from ->
@@ -280,25 +292,46 @@ class MainActivity : ComponentActivity() {
         messages.showSnackbar(message)
     }
 
-    private suspend fun write(to: Uri, bytes: () -> ByteArray): Boolean = withContext(Dispatchers.IO) {
+    /** Returns whether all of it was written. If not, the file is removed: half a backup must not look like one. */
+    private suspend fun write(to: Uri, content: suspend (OutputStream) -> Unit): Boolean = withContext(Dispatchers.IO) {
+        var opened = false
+        var done = false
         try {
             // "wt" empties an existing file first; "w" may leave its old end behind.
-            contentResolver.openOutputStream(to, "wt")?.use { it.write(bytes()) } != null
-        } catch (_: IOException) {
-            false
+            contentResolver.openOutputStream(to, "wt")?.use {
+                opened = true
+                content(it)
+                it.flush()
+                if (it is FileOutputStream) sync(it.fd)
+            }
+            done = opened
+        } catch (e: IOException) {
+            Log.w("Workout", "saving a file", e)
+        } finally {
+            // What could not even be opened may be an older file that is still whole.
+            if (!done && (opened || isEmpty(to))) runCatching { DocumentsContract.deleteDocument(contentResolver, to) }
+        }
+        done
+    }
+
+    /** Android reports a full storage only here. Until then it takes everything and then loses the end. */
+    private fun sync(file: FileDescriptor) {
+        try {
+            Os.fsync(file)
+        } catch (e: ErrnoException) {
+            // An app that passes the file on, such as a cloud, may not know this.
+            if (e.errno != OsConstants.EINVAL && e.errno != OsConstants.ENOSYS) throw IOException(e)
         }
     }
 
+    private fun isEmpty(file: Uri) = runCatching { contentResolver.openInputStream(file)?.use { it.read() } == -1 }.getOrDefault(false)
+
     private suspend fun restore(from: Uri): String {
-        val text = withContext(Dispatchers.IO) {
-            try {
-                contentResolver.openInputStream(from)?.use { it.readBytes().decodeToString() }
-            } catch (_: IOException) {
-                null
-            }
-        } ?: return "Could not read the file"
-        val backup = withContext(Dispatchers.Default) { Backup.decode(text) } ?: return "This file is not a backup of this app"
-        app.store.restore(backup)
+        val backup = try {
+            app.store.restore { contentResolver.openInputStream(from) ?: throw IOException("no answer") }
+        } catch (_: IOException) {
+            return "Could not read the file"
+        } ?: return "This file is not a backup of this app"
         app.addTraces()
         app.syncHealth()
         return "Restored ${backup.workouts.size} workouts"
